@@ -343,7 +343,6 @@ static int folder_of(const char *path, const char **name)
     char folder[PATH_MAX + 1];
     const char *slash = strrchr(path, '/');
 
-    if (!slash[1]) { errno = EBUSY; return -1; }    /* the top folder itself */
     *name = slash + 1;
     snprintf(folder, sizeof folder, "%.*s", slash == path ? 1 : (int)(slash - path), path);
     return open(folder, O_RDONLY | O_DIRECTORY | O_NOSYMLINK | O_CLOEXEC);
@@ -423,6 +422,8 @@ static int do_path(struct session *n, const struct frame *f, const char *rel, co
     if (!(rule = key_rule(key, path))) return EACCES;
     /* Everything but reading a link changes what is there. */
     if (f->subtype != _IO_CONNECT_READLINK && !rule->write) return EACCES;
+    /* The top folder is in no folder, and is never handed to a call that removes or moves: it is there, it is no link, and it stays. */
+    if (!path[1]) return f->subtype == _IO_CONNECT_MKNOD ? EEXIST : f->subtype == _IO_CONNECT_READLINK ? EINVAL : EBUSY;
     if ((folder = folder_of(path, &name)) == -1) return errno;
 
     switch (f->subtype) {
@@ -449,6 +450,7 @@ static int do_path(struct session *n, const struct frame *f, const char *rel, co
          * what is below it out of its rule, and another folder moved onto its name would stand in for it.
          */
         if (real_path(with, other, 0)) { r = -1; errno = tellable(with, errno); break; }
+        if (!other[1]) { r = -1; errno = EBUSY; break; }
         if (!(other_rule = key_rule(key, other)) || !other_rule->write || key_leads(key, other, 0, inside) || key_leads(key, path, 0, inside)) {
             r = -1;
             errno = EACCES;
