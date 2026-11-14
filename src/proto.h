@@ -1,13 +1,12 @@
 #ifndef PROTO_H
 #define PROTO_H
 
-#include <errno.h>
 #include <stdint.h>
-#include <unistd.h>
 
 /* Both ends are the same kind of machine in this test, so fields go over the wire as they sit in memory. */
 
-#define FWD_PORT 7333
+#define DEFAULT_PORT 7333
+#define KEYS_FILE "/etc/slashnet/keys"
 
 enum {
     F_OPEN = 1,   /* payload: path. arg: ioflag. mode: mode. reply: token */
@@ -31,31 +30,5 @@ struct frame {
     uint32_t mode;
     uint32_t prio;      /* the priority the caller sent its message at */
 };
-
-static inline int readn(int s, void *buf, size_t n)
-{
-    char *p = buf;
-    while (n) {
-        ssize_t r = read(s, p, n);
-        if (r == -1 && errno == EINTR) continue;
-        if (r <= 0) return -1;
-        p += r;
-        n -= (size_t)r;
-    }
-    return 0;
-}
-
-static inline int writen(int s, const void *buf, size_t n)
-{
-    const char *p = buf;
-    while (n) {
-        ssize_t r = write(s, p, n);
-        if (r == -1 && errno == EINTR) continue;
-        if (r <= 0) return -1;
-        p += r;
-        n -= (size_t)r;
-    }
-    return 0;
-}
 
 #endif

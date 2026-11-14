@@ -1,0 +1,37 @@
+# QNX security policy rules for the server: the program on the machine that owns the devices.
+#
+# Add these rules to that machine's security policy, and start the server as an ordinary user of its own, who can
+# read the keys file:
+#
+#     on -T slashnet_srv_t -u slashnet srv -c 40
+#
+# It starts as slashnet_srv_t. That type may become the users the keys file names and no others: list their user and
+# group numbers below. The server starts one process for each key. Each becomes its key's user and then switches
+# itself to slashnet_srv_t__run, which can't change user again. The first process switches too once the others run.
+#
+# random_t, io_sock_t and devc_t are the types the random-number service, the network stack and the serial driver
+# have in an image made by mkqnximage. Use the names your own policy gives them.
+
+attribute slashnet_reach;
+type slashnet_srv_t, slashnet_reach;
+type slashnet_srv_t__run, slashnet_reach;
+derive_type slashnet_srv_t run slashnet_srv_t__run;
+
+# The keys file says which paths a key may open. This list says which drivers and services any key may reach at all:
+# the type of each one, after the random-number service and the network stack, which the server itself needs.
+allow slashnet_reach self:ability {
+    nonroot
+    channel_connect:random_t,io_sock_t,devc_t
+    network/jailroot
+};
+
+# What the first type holds on top of that, and the second doesn't.
+allow slashnet_srv_t self:ability {
+    nonroot
+    setuid:1000
+    setgid:1000
+    fork
+    prot_exec
+    map_fixed
+    settypeid:slashnet_srv_t__run
+};

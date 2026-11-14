@@ -1,0 +1,40 @@
+# QNX security policy rules for the forwarder: the program that makes /net/<name> on the machine that uses the devices.
+#
+# Add these rules to that machine's security policy, and start the forwarder as an ordinary user of its own:
+#
+#     on -T slashnet_fwd_t -u slashnet fwd -n arm -a 10.0.0.2 -k /etc/slashnet/arm.key
+#
+# It starts as slashnet_fwd_t, which may take its place under /net. Once the place is taken it switches itself to
+# slashnet_fwd_t__run, which may talk to the network stack and do nothing else that needs a privilege.
+#
+# random_t and io_sock_t are the types the random-number service and the network stack have in an image made by
+# mkqnximage. Use the names your own policy gives them.
+
+type slashnet_fwd_t;
+type slashnet_fwd_t__run;
+derive_type slashnet_fwd_t run slashnet_fwd_t__run;
+
+# One path for each machine this one forwards to.
+allow_attach slashnet_fwd_t {
+    /net/b
+};
+
+allow slashnet_fwd_t self:ability {
+    nonroot
+    pathspace
+    public_channel
+    prot_exec
+    map_fixed
+    channel_connect:random_t,io_sock_t
+    settypeid:slashnet_fwd_t__run
+    network/jailroot
+};
+
+allow slashnet_fwd_t__run self:ability {
+    nonroot
+    channel_connect:io_sock_t
+    network/jailroot
+};
+
+# Which programs on this machine may use the other machine's devices is yours to decide: one rule for the type of each.
+# allow robot_control_t slashnet_fwd_t:channel connect;

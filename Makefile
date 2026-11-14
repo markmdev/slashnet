@@ -1,17 +1,26 @@
-CC = qcc -Vgcc_ntox86_64
+# Builds with the QNX SDP 8.0 tools: source qnxsdp-env.sh first. ARCH is x86_64 or aarch64le.
+ARCH ?= x86_64
+CC = qcc -Vgcc_nto$(ARCH)
 CFLAGS = -O2 -Wall -Wextra
-ALL = fwd srv tests/serial_devctl tests/wait_data tests/lat tests/hog tests/name_srv tests/name_cli
+OUT = build/$(ARCH)
+TESTS = serial_devctl wait_data lat hog name_srv name_cli
 
-all: $(ALL)
+all: $(OUT)/fwd $(OUT)/srv $(TESTS:%=$(OUT)/tests/%)
 
-fwd: src/fwd.c src/proto.h
-	$(CC) $(CFLAGS) -o $@ src/fwd.c -lsocket
+SHARED = src/link.c src/keys.c src/rights.c
+LIBS = -lssl -lcrypto -lsocket -lsecpol
 
-srv: src/srv.c src/proto.h
-	$(CC) $(CFLAGS) -o $@ src/srv.c -lsocket
+$(OUT)/fwd: src/fwd.c $(SHARED) src/*.h
+	@mkdir -p $(@D)
+	$(CC) $(CFLAGS) -o $@ src/fwd.c $(SHARED) $(LIBS)
 
-tests/%: tests/%.c tests/name_msg.h
+$(OUT)/srv: src/srv.c $(SHARED) src/*.h
+	@mkdir -p $(@D)
+	$(CC) $(CFLAGS) -o $@ src/srv.c $(SHARED) $(LIBS)
+
+$(OUT)/tests/%: tests/%.c tests/name_msg.h
+	@mkdir -p $(@D)
 	$(CC) $(CFLAGS) -o $@ $<
 
 clean:
-	rm -f $(ALL)
+	rm -rf build
