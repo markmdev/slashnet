@@ -419,7 +419,17 @@ static int do_path(struct session *n, const struct frame *f, const char *rel, co
 
     if (real_path(rel, path, follow)) return tellable(rel, errno);
     if (opens) return open_file(n, f, path, follow, token);
-    if (!(rule = key_rule(key, path))) return EACCES;
+    if (!(rule = key_rule(key, path))) {
+        /*
+         * A folder above the listed paths is there for the key to see. Making it again, or reading it as a link, fails
+         * the way it does for any folder that exists, which is what mkdir -p and realpath count on as they go down a path.
+         */
+        if (key_leads(key, path, 0, inside) && !lstat(path, &is) && S_ISDIR(is.st_mode)) {
+            if (f->subtype == _IO_CONNECT_MKNOD) return EEXIST;
+            if (f->subtype == _IO_CONNECT_READLINK) return EINVAL;
+        }
+        return EACCES;
+    }
     /* Everything but reading a link changes what is there. */
     if (f->subtype != _IO_CONNECT_READLINK && !rule->write) return EACCES;
     /* The top folder is in no folder, and is never handed to a call that removes or moves: it is there, it is no link, and it stays. */
