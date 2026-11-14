@@ -1,0 +1,98 @@
+#!/bin/sh
+# Runs every program this machine ships against another machine's files and devices under /net, and prints which
+# work unchanged and why the rest don't.
+#
+#   compat/run [-m] [-v] <folder> <serial port> <disk>
+#
+# The three are on the other machine, under /net: a folder this may fill and empty, such as /net/arm/data/compat,
+# and a port and a disk it only reads, such as /net/arm/dev/ser1 and /net/arm/dev/hd0. The same port and disk
+# names on this machine are what each program's result is held against. -m prints the table as Markdown, -v what
+# each run printed.
+
+markdown=0 verbose=0
+while [ "${1#-}" != "$1" ]; do
+  case $1 in -m) markdown=1;; -v) verbose=1;; esac
+  shift
+done
+[ $# = 3 ] || { sed -n '2,10p' "$0" | cut -c3-; exit 2; }
+there=$1/compat.$$ port=$2 disk=$3
+list=$(dirname "$0")/programs
+work=${TMPDIR:-/tmp}/compat.$$
+near() { echo "/${1#/net/*/}"; }    # the same name on this machine
+
+mkdir -p "$work/seed" || exit 1
+work=$(realpath "$work")
+here=$work/here
+trap 'rm -rf "$work" "$there"' EXIT
+
+s=$work/seed
+mkdir -p $s/sub/deep $s/empty
+printf 'pear\napple\nfig\napple\nbanana\n' > $s/fruit
+printf '3\n1\n2\n10\n' > $s/numbers
+printf 'a\tb\tc\n1\t2\t3\n' > $s/tabs
+printf 'apple\nfig\npear\n' > $s/sorted1
+printf 'apple\nkiwi\npear\n' > $s/sorted2
+printf 'one\r\ntwo\r\n' > $s/crlf
+printf '2+3\n' > $s/sum
+printf 'echo the script ran $1\n' > $s/script.sh
+printf -- '--- fruit\n+++ fruit\n@@ -1,2 +1,2 @@\n-pear\n+plum\n apple\n' > $s/fruit.diff
+echo QlpoOTFBWSZTWWAbWyMAAAtBgAAQM6VQACAAMQDTTQJUep6I2pUoeF2PeEUnDw0LXxdyRThQkGAbWyM= | base64 -d > $s/berries.bz2
+dd if=/proc/boot/pidin of=$s/data.bin bs=1k count=20 2>/dev/null
+cp /system/bin/stty $s/prog
+echo one > $s/sub/one; echo two > $s/sub/two; echo three > $s/sub/deep/three
+ln -s fruit $s/link
+gzip -c $s/fruit > $s/notes.gz
+uuencode $s/numbers numbers > $s/encoded.uu
+
+# A fresh copy of the same files, with the same dates, for each run.
+fresh() {
+  rm -rf "$1" && cp -RP $s "$1" && find "$1" ! -type l | xargs touch -t 202601020304.05
+}
+
+# try <folder> <port> <disk> <file for what it printed>
+try() {
+  fresh "$1" > "$4" 2>&1 || { echo "could not put the files there" >> "$4"; return; }
+  D=$1 P=$2 K=$3 timeout 30 sh -c "$command" > "$4" 2>&1 < /dev/null
+  echo "ended with $?" >> "$4"
+  sed "s|$1|D|g" "$4" > "$4.plain"
+}
+
+row() {
+  if [ $markdown = 1 ]; then echo "| \`$1\` | $2 | $3 |"; else printf '%-18s %-18s %s\n' "$1" "$2" "$3"; fi
+}
+
+[ $markdown = 1 ] && { echo "| Program | Result | |"; echo "|---|---|---|"; }
+works=0 differs=0 nopath=0 nottried=0 unlisted=0 all=0
+for name in $(for dir in $(echo "$PATH" | tr : ' '); do ls "$dir"; done | sort -u); do
+  file=$(which "$name" 2>/dev/null) || continue
+  [ -f "$file" ] && [ -x "$file" ] || continue
+  case $name in *.so|*.so.*) continue;; esac
+  case $(head -c 4 "$file" | od -An -c | tr -d ' ') in 177ELF|'#!'*) ;; *) continue;; esac
+  all=$((all + 1))
+  line=$(grep "^$name " "$list" | head -1)
+  set -- $line
+  kind=$2
+  command=${line#* }; command=${command#"${command%%[! ]*}"}; command=${command#* }
+  case $kind in
+  same)
+    try "$here" "$(near "$port")" "$(near "$disk")" "$work/near"
+    try "$there" "$port" "$disk" "$work/far"
+    if cmp -s "$work/near.plain" "$work/far.plain"; then
+      works=$((works + 1)); row "$name" "works" ""
+    else
+      differs=$((differs + 1))
+      why=$(grep "^why $name " "$list" | cut -d' ' -f3-)
+      [ -n "$why" ] || why=$(diff "$work/near.plain" "$work/far.plain" | grep '^>' | head -1 | cut -c3-)
+      row "$name" "doesn't work" "$why"
+    fi
+    [ $verbose = 1 ] && { echo "  $command"; sed 's/^/    here:  /' "$work/near.plain"; sed 's/^/    there: /' "$work/far.plain"; }
+    ;;
+  cant) differs=$((differs + 1)); row "$name" "doesn't work" "$command" ;;
+  none) nopath=$((nopath + 1)); row "$name" "nothing to try" "takes no file or device" ;;
+  not)  nottried=$((nottried + 1)); row "$name" "not tried" "$command" ;;
+  *)    unlisted=$((unlisted + 1)); row "$name" "not in the list" "" ;;
+  esac
+done
+echo
+echo "$all programs. $((works + differs)) work on a file or a device: $works work unchanged on the other machine's, $differs don't."
+echo "$nopath take no file or device. $nottried were not tried. $unlisted are not in the list."

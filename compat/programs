@@ -1,0 +1,210 @@
+# Every program in the QNX 8.0 image, and how compat/run tries it.
+#
+#   <program> same <command>   The command runs twice, on a small folder of files here and on a copy of it on the
+#                              other machine, under /net. It works when both runs print the same and end the same.
+#                              $D is the folder, $P a serial port, $K a disk.
+#   <program> none             The program takes no file or device to work on, so there is nothing to try.
+#   <program> cant <why>       Known not to work on the other machine's files or devices, and why. Not run.
+#   <program> not <why>        Not tried, and why.
+#   why <program> <reason>     Printed beside a program whose two runs differ.
+
+ability       none
+arp           none
+ascii         none
+awk           same awk '{ n++ } END { print n, $1 }' $D/fruit
+base64        same base64 $D/data.bin | cksum
+basename      none
+bc            same bc $D/sum
+bsdtar        not can't start in this image: its library libzstd.so.1 isn't in it
+bunzip2       same bunzip2 -c $D/berries.bz2
+bzcat         same bzcat $D/berries.bz2
+cal           none
+cat           same cat $D/fruit $D/link
+chgrp         same chgrp 1000 $D/fruit && stat -c %g $D/fruit
+chkqnx6fs     not checks a disk that isn't in use; the test machines' disks all are
+chmod         same chmod 640 $D/fruit && stat -c %a $D/fruit
+chown         same chown 1000:1000 $D/fruit && stat -c %u:%g $D/fruit
+cksum         same cksum $D/data.bin
+cleanup_tmp   not a start-up script of the image
+clear         none
+cmp           same cmp $D/fruit $D/link; cmp $D/fruit $D/numbers
+comm          same comm $D/sorted1 $D/sorted2
+copy_settings.sh not a start-up script of the image
+cp            same cp $D/fruit $D/copy && cp -R $D/sub $D/sub2 && cat $D/copy && find $D/sub2 | sort
+cpio          same cd $D && find sub -type f | sort | cpio -o -H newc 2>/dev/null | cpio -t 2>/dev/null
+crc32         same crc32 $D/data.bin
+curl          same curl -s file://$D/fruit
+cut           same cut -f2 $D/tabs
+date          same date -u -r $D/fruit +%Y%m%d%H%M
+dd            same dd if=$D/data.bin of=$D/part bs=512 skip=2 count=3 2>/dev/null && cksum < $D/part
+devb-eide     not a driver
+devb-loopback not a driver
+devb-umass    not a driver
+devc-pty      not a driver
+devc-ser8250  not a driver
+df            same df $D | wc -l
+dhcpcd        not a network service
+diff          same diff $D/fruit $D/numbers
+dirname       none
+dos2unix      same dos2unix $D/crlf && od -c $D/crlf
+du            same du -a $D/sub | sort -k2
+dumper        not a system service
+echo          none
+egrep         same egrep -n 'ap+le|fig' $D/fruit
+env           none
+expand        same expand $D/tabs
+expr          none
+false         none
+fdisk         same fdisk $K show
+fgrep         same fgrep -c apple $D/fruit
+file          same file $D/fruit $D/data.bin $D/sub
+find          same find $D -type f | sort
+fmt           same fmt -w 20 $D/fruit
+fs-nfs3       not a file system service
+fsevmgr       not a system service
+fullpath      same fullpath $D/sub/../fruit
+gawk          same gawk -F'\t' '{ print $2 }' $D/tabs
+getconf       same getconf _PC_NAME_MAX $D
+getfacl       same getfacl $D/fruit
+grep          same grep -rn apple $D/fruit $D/sub
+groups        none
+gunzip        same gunzip $D/notes.gz && cat $D/notes
+gzip          same gzip $D/numbers && ls $D | sort && zcat $D/numbers.gz
+hd            same hd $D/data.bin | head -5
+head          same head -2 $D/fruit
+hexdump       same hexdump -C $D/data.bin | tail -3
+hogs          none
+hostname      none
+id            none
+if_up         none
+ifconfig      none
+ifmcstat      none
+ifwatchd      not a network service
+install       same install -m 750 $D/fruit $D/sub/installed && stat -c '%a %s' $D/sub/installed
+io-sock       not a driver
+io-usb-otg    not a driver
+iperf2        none
+iperf3        none
+ksh           same ksh $D/script.sh again
+ldd           same ldd $D/prog | cut -d"(" -f1
+less          same less $D/fruit | cat
+link          same link $D/fruit $D/hard && stat -c %h $D/hard && cat $D/hard
+ln            same ln -s numbers $D/second && readlink $D/second && cat $D/second
+login         not asks for a password at a terminal
+logname       none
+ls            same ls -l $D/fruit && ls -a $D $D/sub
+md5sum        same md5sum $D/data.bin
+mkdir         same mkdir -p $D/a/b/c && find $D/a | sort
+mkdosfs       not formats a disk
+mkfifo        same mkfifo $D/pipe && stat -c %F $D/pipe
+mktemp        same f=$(mktemp -p $D) && test -f $f && echo made
+more          same more $D/fruit | cat
+mount         cant a file system is mounted by the driver of the disk it is on, and to that driver a path under /net is not a disk. Mount it on the machine that has the disk
+mount_fs.sh   not a start-up script of the image
+mqueue        not a system service
+mv            same mv $D/fruit $D/sub/moved && mv $D/sub $D/sub3 && find $D | sort
+ndp           none
+netstat       none
+nl            same nl $D/fruit
+nohup         none
+ntp-keygen    none
+ntpd          not a network service
+ntpdate       none
+ntpq          none
+od            same od -c $D/fruit
+on            same on -p 10 $D/prog < $P
+openssl       same openssl dgst -sha256 $D/data.bin
+passwd        not asks for a password at a terminal
+paste         same paste $D/fruit $D/numbers
+patch         same patch $D/fruit $D/fruit.diff && cat $D/fruit
+pci-server    not a system service
+pci-tool      none
+pdebug        not a debugger's service
+pfctl         none
+pidin         none
+ping          none
+pipe          not a system service
+printenv      none
+printf        none
+procnto-smp-instr not the kernel
+pwd           same cd $D/sub && pwd
+qconn         not a debugger's service
+random        not a system service
+readlink      same readlink $D/link
+realpath      same realpath $D/sub/../link
+rm            same rm -r $D/sub $D/fruit && ls $D | sort
+rmdir         same rmdir $D/empty && ls $D | sort
+route         none
+rtc           none
+scp           same scp -q $D/fruit $D/sub/copied && cat $D/sub/copied
+secpol        none
+secpolmonitor none
+sed           same sed -i 's/fig/FIG/' $D/fruit && cat $D/fruit
+seq           none
+setconf       none
+setfacl       same setfacl -m u:1000:r $D/fruit && getfacl $D/fruit
+setkey        none
+sftp-server   not a network service
+sh            same sh $D/script.sh once
+sha1sum       same sha1sum $D/data.bin
+showmount     none
+shutdown      not turns the machine off
+slay          none
+sleep         none
+slog2info     none
+slogger2      not a system service
+sntp          none
+sockstat      none
+sort          same sort -n -o $D/numbers $D/numbers && cat $D/numbers
+split         same split -l 2 $D/fruit $D/part. && ls $D | sort && cat $D/part.ab
+sqlite3       not can't start in this image: its library libsqlite3.so.1 isn't in it
+ssh           none
+ssh-keygen    same ssh-keygen -q -t ed25519 -N '' -f $D/key && ssh-keygen -l -f $D/key.pub | awk '{ print $1, $NF }'
+sshd          not a network service
+sshd-auth     not a network service
+sshd-session  not a network service
+start_net.sh  not a start-up script of the image
+startup-script not a start-up script of the image
+startup.sh    not a start-up script of the image
+stat          same stat -c '%n %s %a %F' $D/fruit $D/sub $D/link
+strings       same strings $D/data.bin | head -5
+stty          same stty < $P
+su            not asks for a password at a terminal
+sync          none
+sysctl        none
+tail          same tail -2 $D/fruit
+tar           same tar -cf $D/new.tar -C $D sub && tar -tf $D/new.tar | sort
+tcpdump       none
+tee           same echo kept | tee $D/teed > /dev/null && cat $D/teed
+test          same test -f $D/fruit && test -d $D/sub && test -L $D/link && test ! -e $D/nothing && echo yes
+time          none
+timeout       none
+top           not draws on a terminal
+touch         same touch -t 202512251200 $D/new && date -u -r $D/new +%Y%m%d%H%M
+toybox        same toybox cat $D/fruit
+tr            same tr a-z A-Z < $D/fruit
+tracelogger   same tracelogger -n 1 -f $D/trace.kev > /dev/null 2>&1; test -s $D/trace.kev && echo written
+traceroute    none
+traceroute6   none
+true          none
+truncate      same truncate -s 3 $D/fruit && cat $D/fruit
+tty           none
+umount        cant as mount
+uname         none
+uniq          same uniq -c $D/sorted1
+unix2dos      same unix2dos $D/fruit && od -c $D/fruit
+unlink        same unlink $D/fruit && ls $D | sort
+usb           none
+use           same use $D/prog
+uudecode      same uudecode -o $D/decoded $D/encoded.uu && cat $D/decoded
+uuencode      same uuencode $D/fruit fruit
+uuidgen       none
+vi            not draws on a terminal
+waitfor       same waitfor $D/fruit 1 && echo there
+wc            same wc $D/fruit
+which         none
+whoami        none
+xargs         same find $D/sub -type f | sort | xargs cat
+xxd           same xxd $D/data.bin | head -3
+yes           none
+zcat          same zcat $D/notes.gz

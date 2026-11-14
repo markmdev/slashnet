@@ -7,8 +7,8 @@
 # It starts as slashnet_fwd_t, which may take its place under /net. Once the place is taken it switches itself to
 # slashnet_fwd_t__run, which may talk to the network stack and do nothing else that needs a privilege.
 #
-# random_t and io_sock_t are the types the random-number service and the network stack have in an image made by
-# mkqnximage. Use the names your own policy gives them.
+# random_t, io_sock_t and slogger_t are the types the random-number service, the network stack and the system log
+# have in an image made by mkqnximage. Use the names your own policy gives them.
 
 type slashnet_fwd_t;
 type slashnet_fwd_t__run;
@@ -25,7 +25,7 @@ allow slashnet_fwd_t self:ability {
     public_channel
     prot_exec
     map_fixed
-    channel_connect:random_t,io_sock_t
+    channel_connect:random_t,io_sock_t,slogger_t
     settypeid:slashnet_fwd_t__run
     network/jailroot
 };

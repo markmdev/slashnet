@@ -110,3 +110,28 @@ const struct rule *key_rule(const struct key *k, const char *path)
     }
     return best;
 }
+
+int key_leads(const struct key *k, const char *folder, int n, char *name)
+{
+    size_t at = strcmp(folder, "/") ? strlen(folder) : 0;   /* where, in a path below the folder, the slash before the next name is */
+    int i, j;
+
+    for (i = 0; i < k->nrules; i++) {
+        const char *p = k->rules[i].path;
+        size_t len;
+
+        if (strncmp(p, folder, at) || p[at] != '/' || !p[at + 1]) continue;
+        len = at + 1 + strcspn(p + at + 1, "/");
+        for (j = 0; j < i; j++) {
+            const char *q = k->rules[j].path;
+            if (!strncmp(q, p, len) && (!q[len] || q[len] == '/')) break;
+        }
+        if (j < i) continue;    /* an earlier listed path already gave this name */
+        if (n-- == 0) {
+            memcpy(name, p + at + 1, len - at - 1);
+            name[len - at - 1] = 0;
+            return 1;
+        }
+    }
+    return 0;
+}

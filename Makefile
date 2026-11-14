@@ -3,12 +3,12 @@ ARCH ?= x86_64
 CC = qcc -Vgcc_nto$(ARCH)
 CFLAGS = -O2 -Wall -Wextra
 OUT = build/$(ARCH)
-TESTS = serial_devctl wait_data lat hog name_srv name_cli
+TESTS = serial_devctl wait_data lat hog name_srv name_cli hold many
 
 all: $(OUT)/fwd $(OUT)/srv $(TESTS:%=$(OUT)/tests/%)
 
-SHARED = src/link.c src/keys.c src/rights.c
-LIBS = -lssl -lcrypto -lsocket -lsecpol
+SHARED = src/link.c src/keys.c src/rights.c src/log.c
+LIBS = -lssl -lcrypto -lsocket -lsecpol -lslog2
 
 $(OUT)/fwd: src/fwd.c $(SHARED) src/*.h
 	@mkdir -p $(@D)
