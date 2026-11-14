@@ -7,7 +7,7 @@ TESTS = serial_devctl wait_data lat hog name_srv name_cli hold many
 
 all: $(OUT)/fwd $(OUT)/srv $(TESTS:%=$(OUT)/tests/%)
 
-SHARED = src/link.c src/keys.c src/rights.c src/log.c
+SHARED = src/link.c src/keys.c src/rights.c src/log.c src/status.c
 LIBS = -lssl -lcrypto -lsocket -lsecpol -lslog2
 
 $(OUT)/fwd: src/fwd.c $(SHARED) src/*.h

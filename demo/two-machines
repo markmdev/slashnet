@@ -1,0 +1,96 @@
+#!/bin/bash
+# Two QNX 8.0 machines in QEMU, a and b, joined by one virtual cable, with slashnet installed and started on both.
+# You land at a's console. b's serial ports and files are under /net/b there.
+#
+#   demo/two-machines
+#
+# Needs the QNX SDP 8.0 environment (source qnxsdp-env.sh), make and qemu-system-x86_64. Everything it makes is in
+# demo/run/. Leave with ctrl-a x; that stops b too.
+set -e
+repo=$(cd "$(dirname "$0")/.." && pwd)
+run=$repo/demo/run
+[ -n "$QNX_HOST" ] || { echo "Set up the QNX SDP 8.0 environment first: source <your SDP>/qnxsdp-env.sh" >&2; exit 1; }
+command -v qemu-system-x86_64 >/dev/null || { echo "qemu-system-x86_64 isn't installed." >&2; exit 1; }
+
+make -C "$repo" >/dev/null
+bin=$repo/build/x86_64
+mkdir -p "$run"
+
+# One key, made here because both disks are built here. On real machines `slashnet key` makes it on the machine that
+# owns the devices. It lets a open b's two serial ports and one folder, as the ordinary user qnxuser.
+if [ ! -e "$run/demo.key" ]; then
+    (umask 077; printf 'key demo\n  secret %s\n' "$(openssl rand -hex 32)" > "$run/demo.key")
+fi
+(umask 077; { cat "$run/demo.key"; printf '  port 7333\n  user qnxuser\n  allow rw /dev/ser1\n  allow ro /dev/ser2\n  allow rw /data/shared\n'; } > "$run/b.keys")
+printf 'machine b 10.77.7.2 7333 /etc/slashnet/b.key\nuser qnxuser\n' > "$run/a.conf"
+printf 'serve /etc/slashnet/keys 40\nuser qnxuser\n' > "$run/b.conf"
+echo "This file is on b's disk." > "$run/hello"
+
+# What goes onto each machine's disk: the two programs, the command, the settings file and its key.
+for m in a b; do
+    mkdir -p "$run/$m/local/snippets"
+    cat > "$run/$m/local/snippets/system_files.custom" <<EOF
+[perms=0555] bin/fwd=$bin/fwd
+[perms=0555] bin/srv=$bin/srv
+[perms=0555] bin/slashnet=$repo/slashnet
+EOF
+    # The one line in the machine's start-up that starts it.
+    echo "slashnet start" > "$run/$m/local/snippets/post_start.custom"
+done
+cat > "$run/a/local/snippets/data_files.custom" <<EOF
+[uid=1000 gid=1000 dperms=0700 type=dir] var/etc/slashnet
+[uid=1000 gid=1000 perms=0600] var/etc/slashnet/b.key=$run/demo.key
+[perms=0644] var/etc/slashnet.conf=$run/a.conf
+EOF
+cat > "$run/b/local/snippets/data_files.custom" <<EOF
+[uid=1000 gid=1000 dperms=0700 type=dir] var/etc/slashnet
+[uid=1000 gid=1000 perms=0600] var/etc/slashnet/keys=$run/b.keys
+[perms=0644] var/etc/slashnet.conf=$run/b.conf
+[uid=1000 gid=1000 dperms=0755 type=dir] shared
+[uid=1000 gid=1000 perms=0644] shared/hello=$run/hello
+EOF
+
+echo "Building the two disks (a minute or two the first time)..."
+(cd "$run/a" && mkqnximage --noprompt --type=qemu --arch=x86_64 --hostname=a --ip=10.77.7.1 --ssh-ident=none --force --build >build.log 2>&1) || { tail -20 "$run/a/build.log" >&2; exit 1; }
+(cd "$run/b" && mkqnximage --noprompt --type=qemu --arch=x86_64 --hostname=b --ip=10.77.7.2 --ssh-ident=none --force --build >build.log 2>&1) || { tail -20 "$run/b/build.log" >&2; exit 1; }
+
+# QNX 8.0's kernel doesn't start on the newest Intel processors as QEMU passes them through, so QEMU is asked for an
+# older model. CPU=host uses yours as it is.
+if [ -w /dev/kvm ]; then cpu="--enable-kvm -cpu ${CPU:-Icelake-Server}"; else cpu="-cpu max"; fi
+machine() {  # machine <name> <network end> <serial ports...>
+    local m=$1 net=$2 mac=01
+    [ "$m" = b ] && mac=02
+    shift 2
+    (cd "$run/$m" && exec qemu-system-x86_64 -smp 2 $cpu -m 1G -nographic -kernel output/ifs.bin \
+        -drive file=output/disk-qemu.vmdk,if=ide,id=drv0 \
+        -netdev "socket,id=net0,$net" -device virtio-net-pci,netdev=net0,mac=52:54:00:77:07:$mac \
+        -object rng-random,filename=/dev/urandom,id=rng0 -device virtio-rng-pci,rng=rng0 "$@")
+}
+
+# b runs in the background. Its console goes to a file, and its second serial port gets a line a second from here,
+# standing in for a sensor wired to b.
+rm -f "$run/b/ser2.in" "$run/b/ser2.out"
+mkfifo "$run/b/ser2.in" "$run/b/ser2.out"
+machine b listen=127.0.0.1:7707 -monitor none -serial "file:$run/b/console.log" -serial "pipe:$run/b/ser2" </dev/null >/dev/null 2>&1 &
+b=$!
+cat "$run/b/ser2.out" >/dev/null &
+reader=$!
+(n=0; while kill -0 $b 2>/dev/null; do n=$((n + 1)); echo "reading $n from b's sensor"; sleep 1; done > "$run/b/ser2.in") &
+trap 'kill $b $reader 2>/dev/null' EXIT
+
+cat <<EOF
+
+You are about to be on machine a. When its prompt comes up, try:
+
+  ls -l /net                         each machine, and whether it can be reached
+  cat /net/b/dev/ser2                b's second serial port, a line a second (ctrl-c stops it)
+  stty < /net/b/dev/ser1             b's console port, through its own driver
+  echo hello from a > /net/b/dev/ser1    shows up in demo/run/b/console.log
+  cat /net/b/data/shared/hello
+  slashnet status
+
+Leave with ctrl-a x.
+
+EOF
+sleep 2
+machine a connect=127.0.0.1:7707 -serial mon:stdio
