@@ -62,7 +62,6 @@ struct file {
 struct ocb {
     struct file *file;
     pthread_mutex_t lock;
-    uint32_t next_request;
     struct { int64_t rcvid; uint32_t request; } flight[FLIGHTS];
     iofunc_notify_t notify[3];
     pthread_mutex_t watch_lock;     /* one thread at a time starts or stops the watcher */
@@ -288,8 +287,11 @@ static int call(resmgr_context_t *ctp, struct ocb *o, struct frame *f, const voi
     if (reply) *reply = NULL;
     if (!(c = borrow(o->file->session))) return ESTALE;
     f->token = o->file->token;
+    /* Numbered across all files: the memory manager's handle on a file shares its token with the program's own. */
+    pthread_mutex_lock(&lock);
+    f->request = ++next_request;
+    pthread_mutex_unlock(&lock);
     pthread_mutex_lock(&o->lock);
-    f->request = ++o->next_request;
     for (i = 0; ctp && i < FLIGHTS; i++)
         if (!o->flight[i].rcvid) { o->flight[i].rcvid = ctp->rcvid; o->flight[i].request = f->request; slot = i; break; }
     pthread_mutex_unlock(&o->lock);

@@ -15,7 +15,6 @@
 #include <errno.h>
 #include <fcntl.h>
 #include <grp.h>
-#include <libgen.h>
 #include <limits.h>
 #include <poll.h>
 #include <pthread.h>
@@ -279,59 +278,57 @@ static void flight_cancel(struct session *n, uint64_t token, uint32_t request)
     }
 }
 
-/*
- * The path as the key's list sees it: absolute, with every link and ".." followed. A last part that doesn't exist yet
- * (a file about to be created) or that only its own driver understands is kept as written, under its real folder.
- * With follow 0 the last part is always kept as written: the request is about the name itself, as unlink's and lstat's are.
- */
-static int real_path(const char *rel, char *out, int follow)
+/* The key may know of this path: it is listed, below a listed path, or a folder above one. */
+static int visible(const char *path)
 {
-    char path[PATH_MAX + 2], folder[PATH_MAX + 2], last[PATH_MAX + 2], real[PATH_MAX + 1], text[PATH_MAX + 1];
-    const char *name;
-    ssize_t n;
-    int hops;
-
-    if (snprintf(path, sizeof path, "/%s", rel) > PATH_MAX) { errno = ENAMETOOLONG; return -1; }
-    for (hops = 0; hops < 8; hops++) {
-        if (follow || !path[1]) {
-            if (realpath(path, out)) return 0;
-            if (errno != ENOENT) return -1;
-        }
-        strcpy(folder, path);
-        strcpy(last, path);
-        name = basename(last);
-        if (!strcmp(name, "..") || !strcmp(name, ".")) { errno = EINVAL; return -1; }
-        if (!realpath(dirname(folder), real)) return -1;
-        if (!real[1]) real[0] = 0;
-        if (strlen(real) + strlen(name) + 1 > PATH_MAX) { errno = ENAMETOOLONG; return -1; }
-        strcat(strcat(strcpy(out, real), "/"), name);
-        if (!follow || (n = readlink(out, text, PATH_MAX)) == -1) return 0;
-        /* A link to something that isn't there: a file made through it is made where it points, so that is the path to check. */
-        text[n] = 0;
-        if ((size_t)snprintf(path, sizeof path, "%s%s%s", text[0] == '/' ? "" : real, text[0] == '/' ? "" : "/", text) > PATH_MAX) {
-            errno = ENAMETOOLONG;
-            return -1;
-        }
-    }
-    errno = ELOOP;
-    return -1;
+    char name[PATH_MAX + 1];
+    return key_rule(key, path) || key_leads(key, path, 0, name);
 }
 
 /*
- * Why a path couldn't be resolved is told only when the last part of it that does resolve is the key's to see.
- * Otherwise the answer is the one a path outside the list gets, so a key can't learn what exists there.
+ * The path as the key's list sees it: absolute, with every "..", and every link, followed. With follow 0 a link
+ * in the last place is kept: the request is about the name itself, as unlink's and lstat's are.
+ *
+ * It is walked one name at a time, and the walk stops with EACCES at the first name the key may not know of, before
+ * anything is asked about it. So the answer for a path outside the list never depends on what is there, by whatever
+ * way round the path gets to it. Nothing here asks whether a name exists: the call made on the result says so.
  */
-static int tellable(const char *rel, int err)
+static int real_path(const char *rel, char *out, int follow)
 {
-    char path[PATH_MAX + 2], real[PATH_MAX + 1];
-    char *slash;
+    char rest[PATH_MAX + 1], next[2 * PATH_MAX + 2], text[PATH_MAX + 1];
+    char *part = rest, *end, *slash;
+    int hops = 0;
+    ssize_t n;
+    size_t len;
 
-    snprintf(path, sizeof path, "/%s", rel);
-    while ((slash = strrchr(path, '/'))) {
-        *slash = 0;
-        if (realpath(path[0] ? path : "/", real)) return key_rule(key, real) ? err : EACCES;
+    if (strlen(rel) > PATH_MAX) { errno = ENAMETOOLONG; return -1; }
+    strcpy(rest, rel);
+    strcpy(out, "/");
+    for (;; part = end) {
+        part += strspn(part, "/");
+        if (!*part) return 0;
+        len = strcspn(part, "/");
+        end = part + len;
+        if (len == 1 && part[0] == '.') continue;
+        if (len == 2 && part[0] == '.' && part[1] == '.') {
+            *(slash = strrchr(out, '/')) = 0;
+            if (slash == out) strcpy(out, "/");
+            continue;
+        }
+        if (strlen(out) + len + 1 > PATH_MAX) { errno = ENAMETOOLONG; return -1; }
+        if (out[1]) strcat(out, "/");
+        strncat(out, part, len);
+        if (!visible(out)) { errno = EACCES; return -1; }
+        if ((!follow && !end[strspn(end, "/")]) || (n = readlink(out, text, PATH_MAX)) == -1) continue;
+        /* A link: what it says takes its place, from the top when it starts there, and the walk goes on through it. */
+        text[n] = 0;
+        if (++hops > 8) { errno = ELOOP; return -1; }
+        if (snprintf(next, sizeof next, "%s/%s", text, end) > PATH_MAX) { errno = ENAMETOOLONG; return -1; }
+        *(slash = strrchr(out, '/')) = 0;
+        if (text[0] == '/' || slash == out) strcpy(out, "/");
+        strcpy(rest, next);
+        end = rest;
     }
-    return EACCES;
 }
 
 /*
@@ -413,11 +410,11 @@ static int do_path(struct session *n, const struct frame *f, const char *rel, co
     char path[PATH_MAX + 1], other[PATH_MAX + 1], inside[PATH_MAX + 1];
     const struct rule *rule, *other_rule;
     const char *name, *other_name;
-    struct stat was, is;
+    struct stat is;
     int folder, other_folder, r, err;
     ssize_t len;
 
-    if (real_path(rel, path, follow)) return tellable(rel, errno);
+    if (real_path(rel, path, follow)) return errno;
     if (opens) return open_file(n, f, path, follow, token);
     if (!(rule = key_rule(key, path))) {
         /*
@@ -459,7 +456,7 @@ static int do_path(struct session *n, const struct frame *f, const char *rel, co
          * write the file. And a folder with listed paths below it stays where the list expects it: moved, it would take
          * what is below it out of its rule, and another folder moved onto its name would stand in for it.
          */
-        if (real_path(with, other, 0)) { r = -1; errno = tellable(with, errno); break; }
+        if (real_path(with, other, 0)) { r = -1; break; }
         if (!other[1]) { r = -1; errno = EBUSY; break; }
         if (!(other_rule = key_rule(key, other)) || !other_rule->write || key_leads(key, other, 0, inside) || key_leads(key, path, 0, inside)) {
             r = -1;
@@ -468,16 +465,8 @@ static int do_path(struct session *n, const struct frame *f, const char *rel, co
         }
         if ((other_folder = folder_of(other, &other_name)) == -1) { r = -1; break; }
         if (f->subtype == _IO_CONNECT_RENAME) r = renameat(other_folder, other_name, folder, name);
-        else {
-            /* linkat() gives the name itself a second name. If the result is some other file, a link was followed: undone. */
-            r = fstatat(other_folder, other_name, &was, AT_SYMLINK_NOFOLLOW);
-            if (!r) r = linkat(other_folder, other_name, folder, name, 0);
-            if (!r && (fstatat(folder, name, &is, AT_SYMLINK_NOFOLLOW) || is.st_ino != was.st_ino || is.st_dev != was.st_dev)) {
-                unlinkat(folder, name, 0);
-                r = -1;
-                errno = EACCES;
-            }
-        }
+        /* linkat() gives the name itself a second name. link() would follow a link to a file that was never checked. */
+        else r = linkat(other_folder, other_name, folder, name, 0);
         err = errno;
         close(other_folder);
         errno = err;
@@ -857,10 +846,14 @@ static int serve_key(const struct key *k, int detail)
 
         if (c) c->sock = accept(ls, (struct sockaddr *)&c->from, &len);
         if (!c || c->sock == -1) {
-            /* Out of file descriptors or memory, most likely: said once, and tried again when some may be free. */
-            if (errno != EINTR && errno != failing) say(SLOG2_ERROR, "%s: can't take a new connection: %s", k->name, strerror(errno));
-            if (errno != EINTR) { failing = errno; usleep(100000); }
+            int err = errno;
+
             free(c);
+            if (err == EINTR || err == ECONNABORTED) continue;
+            /* Out of file descriptors or memory, most likely: said once, and tried again when some may be free. */
+            if (err != failing) say(SLOG2_ERROR, "%s: can't take a new connection: %s", k->name, strerror(err));
+            failing = err;
+            usleep(100000);
             continue;
         }
         failing = 0;
