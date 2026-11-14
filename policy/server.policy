@@ -9,8 +9,8 @@
 # group numbers below. The server starts one process for each key. Each becomes its key's user and then switches
 # itself to slashnet_srv_t__run, which can't change user again. The first process switches too once the others run.
 #
-# random_t, io_sock_t and devc_t are the types the random-number service, the network stack and the serial driver
-# have in an image made by mkqnximage. Use the names your own policy gives them.
+# random_t, io_sock_t, slogger_t and devc_t are the types the random-number service, the network stack, the system
+# log and the serial driver have in an image made by mkqnximage. Use the names your own policy gives them.
 
 attribute slashnet_reach;
 type slashnet_srv_t, slashnet_reach;
@@ -30,6 +30,7 @@ allow slashnet_srv_t self:ability {
     nonroot
     setuid:1000
     setgid:1000
+    channel_connect:slogger_t
     fork
     prot_exec
     map_fixed

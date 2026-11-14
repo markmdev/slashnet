@@ -34,4 +34,7 @@ int key_make(const char *name);
 /* The rule that covers a path already made absolute and free of links: the longest listed path at or above it. */
 const struct rule *key_rule(const struct key *k, const char *path);
 
+/* The n-th name inside a folder that leads to a listed path, for a folder above them. 0 when there is none. */
+int key_leads(const struct key *k, const char *folder, int n, char *name);
+
 #endif

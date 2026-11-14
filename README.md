@@ -15,6 +15,37 @@ Two small programs and no kernel or network-stack changes:
 - `fwd`, the forwarder, runs on the machine that uses the devices. It is a resource manager for everything under `/net/<name>`. It relays each message a program sends (read, write, device control, a program's own message types) whole, with the caller's priority, and interprets none of them.
 - `srv`, the server, runs on the machine that owns the devices. It hands each message to the real driver with `MsgSend()` at the caller's priority, and it alone decides who may open what.
 
+## What works through it
+
+Of the 199 programs in the QNX 8.0 image that mkqnximage builds, 97 work on a file or a device. 95 of them work unchanged on the other machine's files and devices, and the two that don't are `mount` and `umount`. [The table](#every-program-in-the-image) is below, with the one command that makes it.
+
+- **Files and devices already open:** read, write, seek, device control, a program's own message types, `select()` and `poll()`, file locks, permissions, owners, times, access lists, truncating.
+- **Paths:** open and create, `stat` and `lstat`, remove, rename, make a folder or a FIFO, hard and symbolic links, reading a link. A link is followed on the machine it is on.
+- **Folders:** a listing shows what `ls` on the other machine shows, for the top folder too, which many drivers share.
+- **Programs stored on the other machine** run from `/net`, and a file can be mapped into memory to read it.
+- **Several callers at once:** each call in flight has a connection of its own, and connections are kept ready between calls. One hundred processes creating, writing, reading back, renaming and removing files together lose nothing.
+
+## When the other machine goes away
+
+A forwarder holds one session with its server. When the other machine stops answering for 3 seconds (`fwd -t` sets another time), or its server ends, the session is over:
+
+- Every call still waiting on the other machine comes back at once with `ESTALE`, "Potentially recoverable i/o error". A program waiting in `select()` or `poll()` wakes.
+- Every file opened in that session returns `ESTALE` from then on, for every call, until the program closes it and opens it again. Nothing is opened again behind a program's back: a serial port's settings, a file's position or a lock would not be what the program left.
+- A new open works as soon as the other machine answers. While it doesn't, an open fails within the same 3 seconds, with the error `connect()` gave: `ETIMEDOUT`, `EHOSTUNREACH`, or `ECONNREFUSED` when the machine is up and its server isn't. A key the server doesn't take is `EACCES`.
+- The owning machine closes the files of a forwarder that went away, so a port or a lock is not held for a machine that is gone.
+
+Both ends learn it from the kernel's own keep-alive on the session's first connection, not from a timer in a thread, so a busy processor on either side is not mistaken for a dead machine.
+
+Both programs write what happens to the system log, and to their own stderr. Read it with `slog2info`:
+
+```
+fwd  /net/arm: lost 10.0.0.2: it stopped answering. Files open there (3) return ESTALE until they are opened again
+fwd  /net/arm: can't reach 10.0.0.2 port 7333: Connection timed out
+fwd  /net/arm: 10.0.0.2 answers again
+srv  brain: 10.0.0.1 stopped answering. Closed the files it had open here (3)
+srv  brain: turned away 10.0.0.9: it doesn't hold this key
+```
+
 ## Who may do what: the owning machine decides
 
 The machine that owns the devices has a keys file, `/etc/slashnet/keys`. For each key it says the port the key is served on, the one user its calls run as, and the paths it may open:
@@ -31,10 +62,11 @@ key brain
 ```
 
 - **The link** is TLS 1.3 from the OpenSSL that ships with QNX 8.0, with the key as a pre-shared key and no certificates. A machine that doesn't hold a key never gets past the handshake: it is told nothing and can ask for nothing.
-- **Paths.** A key opens only the paths listed for it, and what is below them. The longest listed path that covers a file decides. The path is checked after every link and `..` in it has been followed, so a link inside a listed folder doesn't lead out of it.
+- **Paths.** A key opens only the paths listed for it, and what is below them. The longest listed path that covers a file decides. List paths as they really are, with no link in them. The path is checked after every link and `..` in it has been followed, so a link inside a listed folder doesn't lead out of it. The file is then opened in a way that fails if any part of its path has become a link since the check. Removing, renaming and linking need `rw` on both names, and a folder with listed paths below it can't be moved. Outside the listed paths the answer is always "Permission denied", whether the name exists or not.
+- **The folders above a listed path** can be entered and listed, so `ls /net/arm` and `cd /net/arm/dev` work. They show only the names that lead to listed paths, and `stat` of them is all that reaches their driver.
 - **`ro` and `rw`.** Under `ro` a file can't be opened for writing, created or cut short, and the only messages passed to its driver are those that bring data back: read, seek, stat, and device-control calls that take nothing in and only hand data out. So `stty < /net/arm/dev/ser2` prints a read-only port's settings, and `stty baud=9600` on it changes nothing. A program's own message types, which a service registered by name takes, need `rw`.
 - **The user.** Every call for a key runs as that key's user, so the machine's own file permissions apply on top of the list: a root-only file inside a listed folder stays closed to a key whose user is not root. Nothing the other machine says about who is calling is used. The one thing it does say is the caller's priority, and the server never runs a call above the priority it was started to wait at (`-c`).
-- **One process for each key.** The server starts a process for each key. It becomes the key's user, gives up the right to become anyone else, and from then on holds only that key's secret.
+- **One process for each key.** The server starts a process for each key. It becomes the key's user, gives up the right to become anyone else, and from then on holds only that key's secret. If one key's process ends, the others go on serving theirs.
 
 ### Make a key
 
@@ -91,6 +123,12 @@ make ARCH=aarch64le
 
 The programs are in `build/<arch>/`, and small test programs in `build/<arch>/tests/`.
 
+```
+srv [-f keys-file] [-c priority] [-v]
+srv -K name
+fwd -n name -a address -k key-file [-p port] [-t seconds]
+```
+
 ## Tried on 14 November 2026
 
 Two QNX 8.0 machines in QEMU, a (the user) and b (the owner), both programs running as an ordinary user under an enforced security policy made from mkqnximage's own plus the two files in `policy/`.
@@ -99,10 +137,15 @@ Two QNX 8.0 machines in QEMU, a (the user) and b (the owner), both programs runn
 |---|---|
 | Read a file in a `rw` folder; create one | Works. The new file belongs to `qnxuser` on b. |
 | Read a file in a `ro` folder | Works. |
-| Write to it, or create a file beside it | Permission denied. |
+| Write to it, create a file beside it, remove it, move it out, or give it a second name in a `rw` folder | Permission denied. |
 | Read a file in a folder that isn't listed | Permission denied. |
 | The same file through a link inside a listed folder, or through `..` | Permission denied. |
-| Read a root-only file inside a `rw` folder | Permission denied, by b's own file permissions. |
+| Create a file through a link that points to a name, not there yet, in a `ro` folder | Permission denied. In a `rw` folder it is created. |
+| Give a second name to a link that points outside the list | Permission denied; no file is made. |
+| Move a folder that has a `ro` path listed below it | Permission denied. Files beside the `ro` path still move. |
+| A name outside the list that exists, and one that doesn't | Permission denied for both. |
+| `ls /net/b` and `ls /net/b/dev`, folders above the listed paths | Only the names that lead to listed paths. |
+| Read a root-only file inside a `rw` folder | Permission denied, by b's own file permissions. `ls -l` shows it. |
 | `stty` on a `rw` serial port; change its speed | Works; the speed changes. |
 | `stty` on a `ro` serial port; change its speed | Prints the settings; the speed doesn't change. |
 | Read a published value under `ro`; publish to it | Reads; Permission denied. |
@@ -110,16 +153,251 @@ Two QNX 8.0 machines in QEMU, a (the user) and b (the owner), both programs runn
 | The same paths with a key b doesn't know | Permission denied for all. b logs the address it turned away. |
 | A third machine: TLS with a made-up key, TLS with no key, a request with no TLS | Handshake refused; handshake refused; connection closed with nothing sent back. |
 | The policy: a place under `/net` it doesn't list; a key whose user it doesn't list | `resmgr_attach: Permission denied`; `can't become user user2: Operation not permitted`. |
+| 32 processes, 50 files of 30,000 bytes each; 100 processes, 20 files of 4,000 bytes each (`tests/many`) | Every byte read back as written. |
+| One `write()` of 20 MB | Arrives whole, in pieces of 8 MB. |
 
-Priority, in the same setup: 5,000 small device-control calls from a at priority 30, one every 2 ms, while a priority-5 program copies 20 MB files to b through the same forwarder and b's two processors are busy for 8 seconds at priority 15. Worst call, two runs each: 8.0 s and 7.4 s without `-c`; 4.2 ms and 2.9 ms with `-c 40`. The 20 MB file arrives with the same checksum. These are emulated machines, so the numbers show the direction, not a bound.
+**Priority**, in the same setup: 5,000 small device-control calls from a at priority 30, one every 2 ms, while a priority-5 program copies 20 MB files to b through the same forwarder and b's two processors are busy for 8 seconds at priority 15. Worst call, two runs each: 7.7 s and 7.2 s without `-c`; 3.0 ms and 3.3 ms with `-c 40`. With b idle the worst was 1.4 ms, and the middle call takes 0.6 ms in every run. The 20 MB file arrives with the same checksum. An open and its close take 1.5 ms. These are emulated machines, so the numbers show the direction, not a bound.
+
+**The cable pulled**, in the same setup: b taken off the network for 8 seconds while three programs on a hold its files open: one reading a file every half second (`tests/hold`), `cat` waiting on b's serial port, one waiting in `poll()`.
+
+| Seconds after the cable is pulled | On a |
+|---|---|
+| About 3 | The forwarder logs that b is lost. `cat` ends with "Potentially recoverable i/o error", `poll()` returns, and the read of the file already open fails with the same error. |
+| Until the cable is back | A new open fails after 3 seconds: "Connection timed out". |
+| 8, the cable back | The next new open works. The file opened before still returns the error, to the end of the run. |
+
+b logged that a stopped answering in the same second as a did, and closed the three files.
+
+## Every program in the image
+
+`compat/run` tries every program a machine ships against another machine's files under `/net`:
+
+```
+compat/run /net/arm/data/compat /net/arm/dev/ser1 /net/arm/dev/hd0
+```
+
+`compat/programs` lists, for each program, a command that uses a file, a serial port or a disk. Each command runs twice: on a small folder of files on this machine, and on a copy of the folder on the other machine. A program works when both runs print the same and end with the same status. A program in the image that the list doesn't name is reported, so the count can't leave one out.
+
+On 14 November 2026, on the two emulated machines with no security policy, as root with a key for b's root:
+
+**199 programs. 97 work on a file or a device: 95 work unchanged on the other machine's, 2 don't. 62 take no file or device. 40 were not tried:** drivers, services, start-up scripts, the kernel, programs that need a person at a terminal, and two whose own libraries are missing from the image.
+
+<details>
+<summary>The table</summary>
+
+| Program | Result | |
+|---|---|---|
+| `ability` | nothing to try | takes no file or device |
+| `arp` | nothing to try | takes no file or device |
+| `ascii` | nothing to try | takes no file or device |
+| `awk` | works |  |
+| `base64` | works |  |
+| `basename` | nothing to try | takes no file or device |
+| `bc` | works |  |
+| `bsdtar` | not tried | can't start in this image: its library libzstd.so.1 isn't in it |
+| `bunzip2` | works |  |
+| `bzcat` | works |  |
+| `cal` | nothing to try | takes no file or device |
+| `cat` | works |  |
+| `chgrp` | works |  |
+| `chkqnx6fs` | not tried | checks a disk that isn't in use; the test machines' disks all are |
+| `chmod` | works |  |
+| `chown` | works |  |
+| `cksum` | works |  |
+| `cleanup_tmp` | not tried | a start-up script of the image |
+| `clear` | nothing to try | takes no file or device |
+| `cmp` | works |  |
+| `comm` | works |  |
+| `copy_settings.sh` | not tried | a start-up script of the image |
+| `cp` | works |  |
+| `cpio` | works |  |
+| `crc32` | works |  |
+| `curl` | works |  |
+| `cut` | works |  |
+| `date` | works |  |
+| `dd` | works |  |
+| `devb-eide` | not tried | a driver |
+| `devb-loopback` | not tried | a driver |
+| `devb-umass` | not tried | a driver |
+| `devc-pty` | not tried | a driver |
+| `devc-ser8250` | not tried | a driver |
+| `df` | works |  |
+| `dhcpcd` | not tried | a network service |
+| `diff` | works |  |
+| `dirname` | nothing to try | takes no file or device |
+| `dos2unix` | works |  |
+| `du` | works |  |
+| `dumper` | not tried | a system service |
+| `echo` | nothing to try | takes no file or device |
+| `egrep` | works |  |
+| `env` | nothing to try | takes no file or device |
+| `expand` | works |  |
+| `expr` | nothing to try | takes no file or device |
+| `false` | nothing to try | takes no file or device |
+| `fdisk` | works |  |
+| `fgrep` | works |  |
+| `file` | works |  |
+| `find` | works |  |
+| `fmt` | works |  |
+| `fs-nfs3` | not tried | a file system service |
+| `fsevmgr` | not tried | a system service |
+| `fullpath` | works |  |
+| `gawk` | works |  |
+| `getconf` | works |  |
+| `getfacl` | works |  |
+| `grep` | works |  |
+| `groups` | nothing to try | takes no file or device |
+| `gunzip` | works |  |
+| `gzip` | works |  |
+| `hd` | works |  |
+| `head` | works |  |
+| `hexdump` | works |  |
+| `hogs` | nothing to try | takes no file or device |
+| `hostname` | nothing to try | takes no file or device |
+| `id` | nothing to try | takes no file or device |
+| `if_up` | nothing to try | takes no file or device |
+| `ifconfig` | nothing to try | takes no file or device |
+| `ifmcstat` | nothing to try | takes no file or device |
+| `ifwatchd` | not tried | a network service |
+| `install` | works |  |
+| `io-sock` | not tried | a driver |
+| `io-usb-otg` | not tried | a driver |
+| `iperf2` | nothing to try | takes no file or device |
+| `iperf3` | nothing to try | takes no file or device |
+| `ksh` | works |  |
+| `ldd` | works |  |
+| `less` | works |  |
+| `link` | works |  |
+| `ln` | works |  |
+| `login` | not tried | asks for a password at a terminal |
+| `logname` | nothing to try | takes no file or device |
+| `ls` | works |  |
+| `md5sum` | works |  |
+| `mkdir` | works |  |
+| `mkdosfs` | not tried | formats a disk |
+| `mkfifo` | works |  |
+| `mktemp` | works |  |
+| `more` | works |  |
+| `mount` | doesn't work | a file system is mounted by the driver of the disk it is on, and to that driver a path under /net is not a disk. Mount it on the machine that has the disk |
+| `mount_fs.sh` | not tried | a start-up script of the image |
+| `mqueue` | not tried | a system service |
+| `mv` | works |  |
+| `ndp` | nothing to try | takes no file or device |
+| `netstat` | nothing to try | takes no file or device |
+| `nl` | works |  |
+| `nohup` | nothing to try | takes no file or device |
+| `ntp-keygen` | nothing to try | takes no file or device |
+| `ntpd` | not tried | a network service |
+| `ntpdate` | nothing to try | takes no file or device |
+| `ntpq` | nothing to try | takes no file or device |
+| `od` | works |  |
+| `on` | works |  |
+| `openssl` | works |  |
+| `passwd` | not tried | asks for a password at a terminal |
+| `paste` | works |  |
+| `patch` | works |  |
+| `pci-server` | not tried | a system service |
+| `pci-tool` | nothing to try | takes no file or device |
+| `pdebug` | not tried | a debugger's service |
+| `pfctl` | nothing to try | takes no file or device |
+| `pidin` | nothing to try | takes no file or device |
+| `ping` | nothing to try | takes no file or device |
+| `pipe` | not tried | a system service |
+| `printenv` | nothing to try | takes no file or device |
+| `printf` | nothing to try | takes no file or device |
+| `procnto-smp-instr` | not tried | the kernel |
+| `pwd` | works |  |
+| `qconn` | not tried | a debugger's service |
+| `random` | not tried | a system service |
+| `readlink` | works |  |
+| `realpath` | works |  |
+| `rm` | works |  |
+| `rmdir` | works |  |
+| `route` | nothing to try | takes no file or device |
+| `rtc` | nothing to try | takes no file or device |
+| `scp` | works |  |
+| `secpol` | nothing to try | takes no file or device |
+| `secpolmonitor` | nothing to try | takes no file or device |
+| `sed` | works |  |
+| `seq` | nothing to try | takes no file or device |
+| `setconf` | nothing to try | takes no file or device |
+| `setfacl` | works |  |
+| `setkey` | nothing to try | takes no file or device |
+| `sftp-server` | not tried | a network service |
+| `sh` | works |  |
+| `sha1sum` | works |  |
+| `showmount` | nothing to try | takes no file or device |
+| `shutdown` | not tried | turns the machine off |
+| `slay` | nothing to try | takes no file or device |
+| `sleep` | nothing to try | takes no file or device |
+| `slog2info` | nothing to try | takes no file or device |
+| `slogger2` | not tried | a system service |
+| `sntp` | nothing to try | takes no file or device |
+| `sockstat` | nothing to try | takes no file or device |
+| `sort` | works |  |
+| `split` | works |  |
+| `sqlite3` | not tried | can't start in this image: its library libsqlite3.so.1 isn't in it |
+| `ssh` | nothing to try | takes no file or device |
+| `ssh-keygen` | works |  |
+| `sshd` | not tried | a network service |
+| `sshd-auth` | not tried | a network service |
+| `sshd-session` | not tried | a network service |
+| `start_net.sh` | not tried | a start-up script of the image |
+| `startup.sh` | not tried | a start-up script of the image |
+| `stat` | works |  |
+| `strings` | works |  |
+| `stty` | works |  |
+| `su` | not tried | asks for a password at a terminal |
+| `sync` | nothing to try | takes no file or device |
+| `sysctl` | nothing to try | takes no file or device |
+| `tail` | works |  |
+| `tar` | works |  |
+| `tcpdump` | nothing to try | takes no file or device |
+| `tee` | works |  |
+| `test` | works |  |
+| `time` | nothing to try | takes no file or device |
+| `timeout` | nothing to try | takes no file or device |
+| `top` | not tried | draws on a terminal |
+| `touch` | works |  |
+| `toybox` | works |  |
+| `tr` | works |  |
+| `tracelogger` | works |  |
+| `traceroute` | nothing to try | takes no file or device |
+| `traceroute6` | nothing to try | takes no file or device |
+| `true` | nothing to try | takes no file or device |
+| `truncate` | works |  |
+| `tty` | nothing to try | takes no file or device |
+| `umount` | doesn't work | as mount |
+| `uname` | nothing to try | takes no file or device |
+| `uniq` | works |  |
+| `unix2dos` | works |  |
+| `unlink` | works |  |
+| `usb` | nothing to try | takes no file or device |
+| `use` | works |  |
+| `uudecode` | works |  |
+| `uuencode` | works |  |
+| `uuidgen` | nothing to try | takes no file or device |
+| `vi` | not tried | draws on a terminal |
+| `waitfor` | works |  |
+| `wc` | works |  |
+| `which` | nothing to try | takes no file or device |
+| `whoami` | nothing to try | takes no file or device |
+| `xargs` | works |  |
+| `xxd` | works |  |
+| `yes` | nothing to try | takes no file or device |
+| `zcat` | works |  |
+
+</details>
 
 ## Known gaps
 
-- Opening a file costs a TLS handshake on a new connection: about 3 ms here, against under 1 ms for a call on a file already open. Connections kept ready between opens come next.
-- Only `open` is forwarded among path calls: no unlink, rename, mkdir, readlink or mount yet, and a link is always followed.
+- `mount` doesn't work on a disk under `/net`: a file system is mounted by the driver of the disk it is on. Mount it on the machine that has the disk, and use it through `/net`.
+- A mapped file can't be written through the mapping, and two machines don't share memory through one. Calls that carry an address in the caller's memory, and passing a file descriptor, can't cross a network either.
 - Both machines must be the same processor type: fields cross the wire as they sit in memory.
-- Memory mapping, calls that carry an address in the caller's memory, and passing a file descriptor can't cross a network this way.
 - A program that looks a service up by name alone, with no path, doesn't find one on the other machine.
+- `stat` of a folder above a key's listed paths shows that folder's real owner, permissions and times.
+- A call that asks a driver to send the caller an event later (`ionotify()` is carried; a driver's own notify commands are not) doesn't work: the event can't cross.
+- A symbolic link can be read and removed through `/net`; its own owner and times can't be changed.
 
 ## Licence
 

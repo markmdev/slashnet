@@ -1,7 +1,14 @@
+#include <errno.h>
+#include <fcntl.h>
+#include <poll.h>
 #include <stdlib.h>
 #include <string.h>
+#include <time.h>
 #include <unistd.h>
+#include <netinet/in.h>
+#include <netinet/tcp.h>
 #include <openssl/ssl.h>
+#include <sys/socket.h>
 
 #include "link.h"
 
@@ -57,18 +64,63 @@ void *link_setup(const struct key *key, int server)
     return s;
 }
 
-struct link *link_open(void *setup, int sock, int server)
+/* The call would have to wait: a signal interrupted it, or the socket's time limit ran out. */
+static int again(SSL *ssl, int r)
+{
+    int e = SSL_get_error(ssl, r);
+    return e == SSL_ERROR_WANT_READ || e == SSL_ERROR_WANT_WRITE;
+}
+
+int link_wait(struct link *l, int ms)
+{
+    struct pollfd p = { .fd = l->sock, .events = POLLIN };
+    return SSL_pending(l->ssl) > 0 || poll(&p, 1, ms) == 1;
+}
+
+void link_watch(struct link *l, int seconds)
+{
+    int on = 1, each = 1, probes = seconds > 1 ? seconds - 1 : 1;
+
+    setsockopt(l->sock, SOL_SOCKET, SO_KEEPALIVE, &on, sizeof on);
+    setsockopt(l->sock, IPPROTO_TCP, TCP_KEEPIDLE, &each, sizeof each);
+    setsockopt(l->sock, IPPROTO_TCP, TCP_KEEPINTVL, &each, sizeof each);
+    setsockopt(l->sock, IPPROTO_TCP, TCP_KEEPCNT, &probes, sizeof probes);
+}
+
+struct link *link_open(void *setup, int sock, int server, int seconds)
 {
     struct link *l = calloc(1, sizeof *l);
+    struct timespec now, end;
+    int err = ENOMEM;
 
-    if (l && (l->ssl = SSL_new(((struct setup *)setup)->ctx)) && SSL_set_fd(l->ssl, sock) == 1 &&
-        (server ? SSL_accept(l->ssl) : SSL_connect(l->ssl)) == 1) {
-        l->sock = sock;
-        return l;
+    clock_gettime(CLOCK_MONOTONIC, &end);
+    end.tv_sec += seconds;
+    if (l && (l->ssl = SSL_new(((struct setup *)setup)->ctx)) && SSL_set_fd(l->ssl, sock) == 1) {
+        /* The whole handshake has the time limit, not each step of it: the socket doesn't block, and the waits are counted. */
+        fcntl(sock, F_SETFL, O_NONBLOCK);
+        for (;;) {
+            struct pollfd p = { .fd = sock, .events = POLLIN };
+            int r = server ? SSL_accept(l->ssl) : SSL_connect(l->ssl);
+            long ms;
+
+            if (r == 1) {
+                fcntl(sock, F_SETFL, 0);
+                l->sock = sock;
+                return l;
+            }
+            r = SSL_get_error(l->ssl, r);
+            if (r != SSL_ERROR_WANT_READ && r != SSL_ERROR_WANT_WRITE) { err = EACCES; break; }
+            clock_gettime(CLOCK_MONOTONIC, &now);
+            ms = (long)(end.tv_sec - now.tv_sec) * 1000 + (end.tv_nsec - now.tv_nsec) / 1000000;
+            if (ms <= 0) { err = ETIMEDOUT; break; }
+            if (r == SSL_ERROR_WANT_WRITE) p.events = POLLOUT;
+            poll(&p, 1, (int)ms);
+        }
     }
     if (l && l->ssl) SSL_free(l->ssl);
     free(l);
     close(sock);
+    errno = err;
     return NULL;
 }
 
@@ -83,18 +135,12 @@ void link_close(struct link *l)
 
 int link_sock(const struct link *l) { return l->sock; }
 
-/* A signal that interrupts a thread here must not lose the connection: the call is made again. */
-static int again(SSL *ssl, int r)
-{
-    int e = SSL_get_error(ssl, r);
-    return e == SSL_ERROR_WANT_READ || e == SSL_ERROR_WANT_WRITE;
-}
-
 int link_read(struct link *l, void *buf, size_t n)
 {
     char *p = buf;
     while (n) {
         int r = SSL_read(l->ssl, p, n > (1 << 30) ? (1 << 30) : (int)n);
+        /* A signal that interrupts a thread here must not lose the connection: the call is made again. */
         if (r <= 0) { if (again(l->ssl, r)) continue; return -1; }
         p += r;
         n -= (size_t)r;
