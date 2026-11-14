@@ -1,0 +1,59 @@
+/*
+ * Times one small call on a file, many times, at a chosen priority: a read of 8 bytes, or with -t
+ * the serial driver's "get settings" device-control call. Prints the spread of the times.
+ */
+#include <fcntl.h>
+#include <pthread.h>
+#include <stdint.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <termios.h>
+#include <time.h>
+#include <unistd.h>
+
+static int by_value(const void *a, const void *b)
+{
+    uint64_t x = *(const uint64_t *)a, y = *(const uint64_t *)b;
+    return x < y ? -1 : x > y;
+}
+
+static uint64_t now(void)
+{
+    struct timespec t;
+    clock_gettime(CLOCK_MONOTONIC, &t);
+    return (uint64_t)t.tv_sec * 1000000000u + (uint64_t)t.tv_nsec;
+}
+
+int main(int argc, char **argv)
+{
+    int prio = 0, count = 2000, gap_us = 2000, serial = 0, opt, fd, i, slow1 = 0, slow10 = 0;
+    uint64_t *t;
+
+    while ((opt = getopt(argc, argv, "P:n:i:t")) != -1) {
+        if (opt == 'P') prio = atoi(optarg);
+        else if (opt == 'n') count = atoi(optarg);
+        else if (opt == 'i') gap_us = atoi(optarg);
+        else if (opt == 't') serial = 1;
+    }
+    if (optind >= argc) { fprintf(stderr, "usage: %s [-P priority] [-n count] [-i gap in us] [-t] path\n", argv[0]); return 2; }
+    if (prio && pthread_setschedprio(pthread_self(), prio)) { perror("priority"); return 1; }
+    if ((fd = open(argv[optind], O_RDONLY | O_NOCTTY)) == -1) { perror("open"); return 1; }
+    if (!(t = malloc((size_t)count * sizeof *t))) return 1;
+
+    for (i = 0; i < count; i++) {
+        struct timespec gap = { .tv_nsec = (long)gap_us * 1000 };
+        struct termios tio;
+        char buf[8];
+        uint64_t a = now();
+
+        if (serial ? tcgetattr(fd, &tio) : (read(fd, buf, sizeof buf) < 0)) { perror("call"); return 1; }
+        t[i] = now() - a;
+        if (t[i] > 1000000) slow1++;
+        if (t[i] > 10000000) slow10++;
+        nanosleep(&gap, NULL);
+    }
+    qsort(t, (size_t)count, sizeof *t, by_value);
+    printf("%d calls at priority %d: fastest %.0f us, middle %.0f us, 99th in 100 %.0f us, slowest %.0f us; over 1 ms: %d, over 10 ms: %d\n",
+           count, prio, t[0] / 1e3, t[count / 2] / 1e3, t[count * 99 / 100] / 1e3, t[count - 1] / 1e3, slow1, slow10);
+    return 0;
+}

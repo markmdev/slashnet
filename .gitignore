@@ -1,1 +1,6 @@
 build/
+fwd
+srv
+tests/*
+!tests/*.c
+!tests/*.h
