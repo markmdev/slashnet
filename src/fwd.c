@@ -96,12 +96,10 @@ static int trouble;                 /* why the last try to reach the other machi
 /* A new connection to the other machine. NULL with errno: connect()'s own when it can't be reached, EACCES when it won't take our key. */
 static struct link *dial(void)
 {
-    struct timeval limit = { .tv_sec = patience }, none = { 0 };
     struct pollfd p = { .events = POLLOUT };
     socklen_t len = sizeof(int);
     int one = 1, err = 0;
     int s = socket(AF_INET, SOCK_STREAM, 0);
-    struct link *l;
 
     if (s == -1) return NULL;
     p.fd = s;
@@ -112,10 +110,7 @@ static struct link *dial(void)
     if (err) { close(s); errno = err; return NULL; }
     fcntl(s, F_SETFL, 0);
     setsockopt(s, IPPROTO_TCP, TCP_NODELAY, &one, sizeof one);
-    setsockopt(s, SOL_SOCKET, SO_RCVTIMEO, &limit, sizeof limit);
-    if (!(l = link_open(setup, s, 0))) return NULL;
-    setsockopt(s, SOL_SOCKET, SO_RCVTIMEO, &none, sizeof none);
-    return l;
+    return link_open(setup, s, 0, patience);
 }
 
 /* One request and its answer on one connection. *data is malloc'd when the answer carries bytes. */
@@ -391,6 +386,15 @@ static int conditions(short revents)
     return trig;
 }
 
+static void wake(struct ocb *o, int trig)
+{
+    pthread_mutex_lock(&o->lock);
+    if (trig & _NOTIFY_COND_INPUT) iofunc_notify_trigger(o->notify, 1, IOFUNC_NOTIFY_INPUT);
+    if (trig & _NOTIFY_COND_OUTPUT) iofunc_notify_trigger(o->notify, 1, IOFUNC_NOTIFY_OUTPUT);
+    if (trig & _NOTIFY_COND_OBAND) iofunc_notify_trigger(o->notify, 1, IOFUNC_NOTIFY_OBAND);
+    pthread_mutex_unlock(&o->lock);
+}
+
 /* Waits on the other machine for what local clients are armed for, and wakes them when it happens. */
 static void *watch(void *arg)
 {
@@ -407,11 +411,7 @@ static void *watch(void *arg)
         /* When the wait can't go on, everyone waiting is woken: their next call tells them why. */
         if (remote_poll(o, o->watch_conn->link, events, FOREVER, &revents) != EOK) trig = ~0;
         else trig = conditions(revents);
-        pthread_mutex_lock(&o->lock);
-        if (trig & _NOTIFY_COND_INPUT) iofunc_notify_trigger(o->notify, 1, IOFUNC_NOTIFY_INPUT);
-        if (trig & _NOTIFY_COND_OUTPUT) iofunc_notify_trigger(o->notify, 1, IOFUNC_NOTIFY_OUTPUT);
-        if (trig & _NOTIFY_COND_OBAND) iofunc_notify_trigger(o->notify, 1, IOFUNC_NOTIFY_OBAND);
-        pthread_mutex_unlock(&o->lock);
+        wake(o, trig);
         if (trig == ~0) break;
     }
     return NULL;
@@ -451,6 +451,8 @@ static int fwd_notify(resmgr_context_t *ctp, io_notify_t *msg, struct ocb *o)
             if (pthread_create(&o->watcher, NULL, watch, o) == 0) o->watching = 1;
             else give_back(o->watch_conn, 0);
         }
+        /* With nobody to watch for it, the caller is woken now rather than left to wait for good: its next call says why. */
+        if (!o->watching) wake(o, ~0);
         pthread_mutex_unlock(&o->watch_lock);
     }
     return result;
@@ -740,7 +742,12 @@ static int fwd_mmap(resmgr_context_t *ctp, io_mmap_t *msg, struct ocb *o)
 {
     size_t size = (size_t)ctp->info.dstmsglen < sizeof(struct _io_mmap_reply_ext) ? sizeof msg->o : sizeof(struct _io_mmap_reply_ext);
     struct ocb *theirs;
+    int stale;
 
+    pthread_mutex_lock(&lock);
+    stale = !alive || o->file->session != sessions;
+    pthread_mutex_unlock(&lock);
+    if (stale) return ESTALE;
     if (!(theirs = handle_on(o->file))) return ENOMEM;
     if (resmgr_open_bind(ctp, theirs, &io_funcs) == -1) {
         int err = errno;

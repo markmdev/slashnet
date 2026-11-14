@@ -63,6 +63,7 @@ struct handle {
     int named;              /* fd came from name_open() */
     int write;              /* the key's rule for this path allows writing */
     int above;              /* a folder above the key's listed paths: it shows only the names that lead to them */
+    int stat_only;          /* stat is all it may be sent: such a folder, or a name opened as itself the way lstat() does */
     int refs;
     char *folder;           /* its path, when it is a folder */
     pthread_mutex_t listing;
@@ -78,10 +79,14 @@ struct member {
     struct member *next;
 };
 
+#define LATE 16
+
 struct session {
     uint64_t id;
     struct handle *handles;
     struct member *members; /* its connections that carry requests */
+    struct { uint64_t token; uint32_t request; } late[LATE];    /* cancels that came before their request began */
+    unsigned nlate;
     int ended;
     int refs;
     struct session *next;
@@ -109,6 +114,13 @@ static int wait_prio;           /* 0: every call runs at this program's own prio
 
 static void on_cancel(int sig) { (void)sig; }
 
+/*
+ * A signal that reaches a thread before it has begun to wait in a driver is lost, so a request is interrupted again
+ * and again until it is gone, for this many tries.
+ */
+#define INTERRUPT_TRIES    1000
+#define INTERRUPT_EVERY_US 5000
+
 static int random_token(uint64_t *token)
 {
     int r = open("/dev/random", O_RDONLY);
@@ -125,6 +137,7 @@ static void handle_unref(struct handle *h)
     pthread_mutex_unlock(&lock);
     if (h->dir) closedir(h->dir);
     if (h->named) name_close(h->fd); else close(h->fd);
+    pthread_mutex_destroy(&h->listing);
     free(h->held);
     free(h->folder);
     free(h);
@@ -189,7 +202,7 @@ static int session_end(struct session *n)
     struct handle *open_files;
     struct member *m;
     struct flight *f;
-    int count = 0;
+    int count = 0, tries, busy;
 
     pthread_mutex_lock(&lock);
     for (p = &sessions; *p; p = &(*p)->next)
@@ -197,10 +210,17 @@ static int session_end(struct session *n)
     n->ended = 1;
     open_files = n->handles;
     n->handles = NULL;
-    for (f = flights; f; f = f->next)
-        if (f->session == n) pthread_kill(f->thread, SIGUSR1);
     for (m = n->members; m; m = m->next) shutdown(m->sock, SHUT_RDWR);
     pthread_mutex_unlock(&lock);
+    /* Whatever the session still has waiting in a driver is interrupted, so that its files can close. */
+    for (tries = 0, busy = 1; busy && tries < INTERRUPT_TRIES; tries++) {
+        busy = 0;
+        pthread_mutex_lock(&lock);
+        for (f = flights; f; f = f->next)
+            if (f->session == n) { pthread_kill(f->thread, SIGUSR1); busy = 1; }
+        pthread_mutex_unlock(&lock);
+        if (busy) usleep(INTERRUPT_EVERY_US);
+    }
     while (open_files) {
         struct handle *h = open_files;
         open_files = h->next;
@@ -211,16 +231,24 @@ static int session_end(struct session *n)
     return count;
 }
 
-static void flight_add(struct flight *f, const struct session *n, uint64_t token, uint32_t request)
+/* Notes that this thread is about to wait for a request. Returns 1 when the request was cancelled before it began. */
+static int flight_add(struct flight *f, struct session *n, uint64_t token, uint32_t request)
 {
+    int i, cancelled = 0;
+
     f->session = n;
     f->token = token;
     f->request = request;
     f->thread = pthread_self();
     pthread_mutex_lock(&lock);
-    f->next = flights;
-    flights = f;
+    for (i = 0; i < LATE; i++)
+        if (n->late[i].request == request && n->late[i].token == token && request) { n->late[i].request = 0; cancelled = 1; }
+    if (!cancelled) {
+        f->next = flights;
+        flights = f;
+    }
     pthread_mutex_unlock(&lock);
+    return cancelled;
 }
 
 static void flight_remove(struct flight *f)
@@ -232,13 +260,23 @@ static void flight_remove(struct flight *f)
     pthread_mutex_unlock(&lock);
 }
 
-static void flight_cancel(const struct session *n, uint64_t token, uint32_t request)
+static void flight_cancel(struct session *n, uint64_t token, uint32_t request)
 {
     struct flight *f;
-    pthread_mutex_lock(&lock);
-    for (f = flights; f; f = f->next)
-        if (f->session == n && f->token == token && f->request == request) pthread_kill(f->thread, SIGUSR1);
-    pthread_mutex_unlock(&lock);
+    int tries, found = 1;
+
+    for (tries = 0; found && tries < INTERRUPT_TRIES; tries++) {
+        found = 0;
+        pthread_mutex_lock(&lock);
+        for (f = flights; f; f = f->next)
+            if (f->session == n && f->token == token && f->request == request) { pthread_kill(f->thread, SIGUSR1); found = 1; }
+        if (!found && !tries) {
+            n->late[n->nlate % LATE].token = token;
+            n->late[n->nlate++ % LATE].request = request;
+        }
+        pthread_mutex_unlock(&lock);
+        if (found) usleep(INTERRUPT_EVERY_US);
+    }
 }
 
 /*
@@ -248,32 +286,81 @@ static void flight_cancel(const struct session *n, uint64_t token, uint32_t requ
  */
 static int real_path(const char *rel, char *out, int follow)
 {
-    char path[PATH_MAX + 2], folder[PATH_MAX + 2], last[PATH_MAX + 2], real[PATH_MAX + 1];
+    char path[PATH_MAX + 2], folder[PATH_MAX + 2], last[PATH_MAX + 2], real[PATH_MAX + 1], text[PATH_MAX + 1];
+    const char *name;
+    ssize_t n;
+    int hops;
 
     if (snprintf(path, sizeof path, "/%s", rel) > PATH_MAX) { errno = ENAMETOOLONG; return -1; }
-    if (follow || !path[1]) {
-        if (realpath(path, out)) return 0;
-        if (errno != ENOENT) return -1;
+    for (hops = 0; hops < 8; hops++) {
+        if (follow || !path[1]) {
+            if (realpath(path, out)) return 0;
+            if (errno != ENOENT) return -1;
+        }
+        strcpy(folder, path);
+        strcpy(last, path);
+        name = basename(last);
+        if (!strcmp(name, "..") || !strcmp(name, ".")) { errno = EINVAL; return -1; }
+        if (!realpath(dirname(folder), real)) return -1;
+        if (!real[1]) real[0] = 0;
+        if (strlen(real) + strlen(name) + 1 > PATH_MAX) { errno = ENAMETOOLONG; return -1; }
+        strcat(strcat(strcpy(out, real), "/"), name);
+        if (!follow || (n = readlink(out, text, PATH_MAX)) == -1) return 0;
+        /* A link to something that isn't there: a file made through it is made where it points, so that is the path to check. */
+        text[n] = 0;
+        if ((size_t)snprintf(path, sizeof path, "%s%s%s", text[0] == '/' ? "" : real, text[0] == '/' ? "" : "/", text) > PATH_MAX) {
+            errno = ENAMETOOLONG;
+            return -1;
+        }
     }
-    strcpy(folder, path);
-    strcpy(last, path);
-    if (!strcmp(basename(last), "..") || !strcmp(basename(last), ".")) { errno = EINVAL; return -1; }
-    if (!realpath(dirname(folder), real)) return -1;
-    strcpy(last, path);
-    if (strlen(real) + strlen(basename(last)) + 1 > PATH_MAX) { errno = ENAMETOOLONG; return -1; }
-    strcpy(out, strcmp(real, "/") ? real : "");
-    strcat(out, "/");
-    strcat(out, basename(last));
-    return 0;
+    errno = ELOOP;
+    return -1;
+}
+
+/*
+ * Why a path couldn't be resolved is told only when the last part of it that does resolve is the key's to see.
+ * Otherwise the answer is the one a path outside the list gets, so a key can't learn what exists there.
+ */
+static int tellable(const char *rel, int err)
+{
+    char path[PATH_MAX + 2], real[PATH_MAX + 1];
+    char *slash;
+
+    snprintf(path, sizeof path, "/%s", rel);
+    while ((slash = strrchr(path, '/'))) {
+        *slash = 0;
+        if (realpath(path[0] ? path : "/", real)) return key_rule(key, real) ? err : EACCES;
+    }
+    return EACCES;
+}
+
+/*
+ * The folder a path is in, opened so that no part of the path can have become a link since it was checked, and the
+ * path's last name. Calls made on the name inside that folder can't land anywhere else. Returns -1 with errno.
+ */
+static int folder_of(const char *path, const char **name)
+{
+    char folder[PATH_MAX + 1];
+    const char *slash = strrchr(path, '/');
+
+    if (!slash[1]) { errno = EBUSY; return -1; }    /* the top folder itself */
+    *name = slash + 1;
+    snprintf(folder, sizeof folder, "%.*s", slash == path ? 1 : (int)(slash - path), path);
+    return open(folder, O_RDONLY | O_DIRECTORY | O_NOSYMLINK | O_CLOEXEC);
 }
 
 #define NAMES "/dev/name/local/"
 
-/* Opens what the forwarder asked for, if the key's list covers it with the access asked for. Returns an errno. */
-static int open_file(struct session *n, const struct frame *f, const char *path, const struct rule *rule, struct handle **opened)
+/*
+ * Opens what the forwarder asked for, if the key's list covers it with the access asked for. Returns an errno.
+ * The path is opened with O_NOSYMLINK: it was checked with every link followed, and if a part of it has become a
+ * link since, the open fails instead of landing somewhere that was never checked.
+ */
+static int open_file(struct session *n, const struct frame *f, const char *path, int follow, uint64_t *token)
 {
+    const struct rule *rule = key_rule(key, path);
     unsigned access = f->arg & _IO_FLAG_MASK;
-    unsigned oflag = (f->arg & ~(unsigned)O_ACCMODE) | O_NOCTTY;
+    unsigned oflag = (f->arg & ~(unsigned)O_ACCMODE) | O_NOCTTY | O_NOSYMLINK;
     int changes = (access & _IO_FLAG_WR) || (f->arg & (O_CREAT | O_TRUNC | O_APPEND));
     char name[PATH_MAX + 1];
     struct handle *h;
@@ -281,9 +368,11 @@ static int open_file(struct session *n, const struct frame *f, const char *path,
 
     if (!(h = calloc(1, sizeof *h)) || random_token(&h->token)) { free(h); return ENOMEM; }
     if (rule) h->write = rule->write;
-    else if (key_leads(key, path, 0, name)) { h->above = 1; access = 0; }   /* it can be looked at and listed, not read */
+    else if (key_leads(key, path, 0, name)) h->above = h->stat_only = 1;    /* it can be looked at and listed, not read */
     else { free(h); return EACCES; }
     if (changes && !h->write) { free(h); return EACCES; }
+    if (!follow) h->stat_only = 1;
+    if (h->stat_only) access = 0;
     /*
      * Opened to be run: the program's pages will be read here for the other machine's memory manager, so the file is
      * opened to read, once this key's user is seen to be allowed to run it.
@@ -299,12 +388,13 @@ static int open_file(struct session *n, const struct frame *f, const char *path,
         h->fd = name_open(path + sizeof NAMES - 1, 0);
     } else {
         /* With no access asked for, as stat() and its relatives ask, the file's driver checks no permission to read it. */
-        h->fd = _connect(0, path, (mode_t)f->mode, oflag | (access ? access - 1 : 0), f->sflag ? f->sflag : SH_DENYNO,
+        h->fd = _connect(0, path, (mode_t)f->mode, oflag | (access ? access - 1 : 0), h->write && f->sflag ? f->sflag : SH_DENYNO,
                          access ? _IO_CONNECT_OPEN : _IO_CONNECT_COMBINE, 0, access, f->file_type, 0, 0, NULL, 0, NULL, NULL);
     }
     if (h->fd == -1) { int err = errno; free(h); return err; }
-    if (!h->named && fstat(h->fd, &st) == 0 && S_ISDIR(st.st_mode)) h->folder = strdup(path);
+    if (!h->named && follow && fstat(h->fd, &st) == 0 && S_ISDIR(st.st_mode)) h->folder = strdup(path);
     pthread_mutex_init(&h->listing, NULL);
+    *token = h->token;
     pthread_mutex_lock(&lock);
     if (!n->ended) {
         h->refs = 1;
@@ -313,59 +403,80 @@ static int open_file(struct session *n, const struct frame *f, const char *path,
     }
     pthread_mutex_unlock(&lock);
     if (!h->refs) { h->refs = 1; handle_unref(h); return ESTALE; }
-    *opened = h;
     return EOK;
 }
 
-/* A request on a path. Returns an errno; an open gives *opened, reading a link gives *out. */
-static int do_path(struct session *n, const struct frame *f, const char *rel, const char *with, struct handle **opened, char **out, uint32_t *out_len)
+/* A request on a path. Returns an errno; an open gives *token, reading a link gives *out. */
+static int do_path(struct session *n, const struct frame *f, const char *rel, const char *with, uint64_t *token, char **out, uint32_t *out_len)
 {
     int opens = f->subtype == _IO_CONNECT_OPEN || f->subtype == _IO_CONNECT_COMBINE || f->subtype == _IO_CONNECT_COMBINE_CLOSE;
-    char path[PATH_MAX + 1], other[PATH_MAX + 1];
+    int follow = opens && !S_ISLNK(f->mode);
+    char path[PATH_MAX + 1], other[PATH_MAX + 1], inside[PATH_MAX + 1];
     const struct rule *rule, *other_rule;
+    const char *name, *other_name;
+    struct stat was, is;
+    int folder, other_folder, r, err;
     ssize_t len;
-    int r;
 
-    if (real_path(rel, path, opens && !S_ISLNK(f->mode))) return errno;
-    rule = key_rule(key, path);
-    if (opens) return open_file(n, f, path, rule, opened);
-    if (!rule) return EACCES;
+    if (real_path(rel, path, follow)) return tellable(rel, errno);
+    if (opens) return open_file(n, f, path, follow, token);
+    if (!(rule = key_rule(key, path))) return EACCES;
+    /* Everything but reading a link changes what is there. */
+    if (f->subtype != _IO_CONNECT_READLINK && !rule->write) return EACCES;
+    if ((folder = folder_of(path, &name)) == -1) return errno;
 
-    if (f->subtype == _IO_CONNECT_READLINK) {
-        if (!(*out = malloc(PATH_MAX))) return ENOMEM;
-        if ((len = readlink(path, *out, f->cap < PATH_MAX ? f->cap : PATH_MAX)) == -1) return errno;
-        *out_len = (uint32_t)len;
-        return EOK;
-    }
-
-    /* Everything else changes what is there. */
-    if (!rule->write) return EACCES;
     switch (f->subtype) {
+    case _IO_CONNECT_READLINK:
+        if (!(*out = malloc(PATH_MAX))) { r = -1; errno = ENOMEM; break; }
+        if ((len = readlinkat(folder, name, *out, f->cap < PATH_MAX ? f->cap : PATH_MAX)) != -1) *out_len = (uint32_t)len;
+        r = len == -1 ? -1 : 0;
+        break;
     case _IO_CONNECT_UNLINK:
-        r = S_ISDIR(f->mode) ? rmdir(path) : unlink(path);
+        r = unlinkat(folder, name, S_ISDIR(f->mode) ? AT_REMOVEDIR : 0);
         break;
     case _IO_CONNECT_MKNOD:
-        if (S_ISDIR(f->mode)) r = mkdir(path, f->mode & ~(mode_t)S_IFMT);
-        else if (S_ISFIFO(f->mode)) r = mkfifo(path, f->mode & ~(mode_t)S_IFMT);
-        else r = mknod(path, (mode_t)f->mode, 0);
+        if (S_ISDIR(f->mode)) r = mkdirat(folder, name, f->mode & ~(mode_t)S_IFMT);
+        else if (S_ISFIFO(f->mode)) r = mkfifoat(folder, name, f->mode & ~(mode_t)S_IFMT);
+        else r = mknodat(folder, name, (mode_t)f->mode, 0);
         break;
     case _IO_CONNECT_RENAME:
-        if (real_path(with, other, 0)) return errno;
-        if (!(other_rule = key_rule(key, other)) || !other_rule->write) return EACCES;
-        r = rename(other, path);
-        break;
     case _IO_CONNECT_LINK:
-        if (f->extra_type == _IO_CONNECT_EXTRA_SYMLINK) { r = symlink(with, path); break; }
-        if (f->extra_type != _IO_CONNECT_EXTRA_LINK) return ENOTSUP;
-        if (real_path(with, other, 0)) return errno;
-        /* A second name in a folder the key may write would let it write the file, so the file must be one it may already write. */
-        if (!(other_rule = key_rule(key, other)) || !other_rule->write) return EACCES;
-        r = link(other, path);
+        if (f->subtype == _IO_CONNECT_LINK && f->extra_type == _IO_CONNECT_EXTRA_SYMLINK) { r = symlinkat(with, folder, name); break; }
+        if (f->subtype == _IO_CONNECT_LINK && f->extra_type != _IO_CONNECT_EXTRA_LINK) { r = -1; errno = ENOTSUP; break; }
+        /*
+         * The other name must be the key's to write as well: a second name in a folder the key may write would let it
+         * write the file. And a folder with listed paths below it stays where the list expects it: moved, it would take
+         * what is below it out of its rule, and another folder moved onto its name would stand in for it.
+         */
+        if (real_path(with, other, 0)) { r = -1; errno = tellable(with, errno); break; }
+        if (!(other_rule = key_rule(key, other)) || !other_rule->write || key_leads(key, other, 0, inside) || key_leads(key, path, 0, inside)) {
+            r = -1;
+            errno = EACCES;
+            break;
+        }
+        if ((other_folder = folder_of(other, &other_name)) == -1) { r = -1; break; }
+        if (f->subtype == _IO_CONNECT_RENAME) r = renameat(other_folder, other_name, folder, name);
+        else {
+            /* linkat() gives the name itself a second name. If the result is some other file, a link was followed: undone. */
+            r = fstatat(other_folder, other_name, &was, AT_SYMLINK_NOFOLLOW);
+            if (!r) r = linkat(other_folder, other_name, folder, name, 0);
+            if (!r && (fstatat(folder, name, &is, AT_SYMLINK_NOFOLLOW) || is.st_ino != was.st_ino || is.st_dev != was.st_dev)) {
+                unlinkat(folder, name, 0);
+                r = -1;
+                errno = EACCES;
+            }
+        }
+        err = errno;
+        close(other_folder);
+        errno = err;
         break;
     default:
-        return ENOSYS;
+        r = -1;
+        errno = ENOSYS;
     }
-    return r ? errno : EOK;
+    err = r ? errno : EOK;
+    close(folder);
+    return err;
 }
 
 /* The next entry of a folder, or NULL at its end (errno 0) or on an error. */
@@ -383,7 +494,16 @@ static struct dirent *next_entry(struct handle *h)
     }
     if (!h->dir) {
         /* opendir() and readdir() put together what every manager that has a part of the folder lists, as ls does here. */
+        struct stat opened, listed;
+
         if (!(h->dir = opendir(h->folder))) return NULL;
+        /* The folder is found by its name again here. If another folder has taken that name since the open, it isn't listed. */
+        if (fstat(h->fd, &opened) || fstat(dirfd(h->dir), &listed) || opened.st_ino != listed.st_ino || opened.st_dev != listed.st_dev) {
+            closedir(h->dir);
+            h->dir = NULL;
+            errno = EACCES;
+            return NULL;
+        }
         dircntl(h->dir, D_SETFLAG, D_FLAG_FILTER);
     }
     errno = 0;
@@ -445,6 +565,23 @@ static int is_io(const void *msg)
     return type >= _IO_BASE && type <= _IO_MAX;
 }
 
+/*
+ * The io messages a forwarder relays for an open file. The rest of the io range is not for a file that is already
+ * open, or not for another machine to send: a connect message, which names a path of its own, a close, a dup,
+ * a request to be sent an event.
+ */
+static int relayed(uint16_t type)
+{
+    switch (type) {
+    case _IO_READ: case _IO_WRITE: case _IO_STAT: case _IO_DEVCTL: case _IO_PATHCONF: case _IO_LSEEK: case _IO_CHMOD:
+    case _IO_CHOWN: case _IO_UTIME: case _IO_LOCK: case _IO_SPACE: case _IO_MSG: case _IO_SYNC: case _IO_ACL:
+    case _IO_READ64: case _IO_WRITE64: case _IO_UTIME64:
+        return 1;
+    default:
+        return 0;
+    }
+}
+
 /* What a file opened under a read-only rule may be sent: messages that only bring data back. */
 static int only_reads(const void *msg, uint32_t len)
 {
@@ -476,8 +613,9 @@ static uint32_t reply_length(uint16_t type, long status, const void *reply, uint
         return 0;
     case _IO_DEVCTL: {
         const struct _io_devctl_reply *o = reply;
-        uint64_t n = sizeof *o + (uint64_t)o->nbytes;
+        uint64_t n;
         if (cap < sizeof *o) return cap;
+        n = sizeof *o + (uint64_t)o->nbytes;
         return n < cap ? (uint32_t)n : cap;
     }
     default:
@@ -506,15 +644,16 @@ static int do_msg(struct link *s, struct session *n, struct handle *h, struct fr
 
     if (!(reply = calloc(1, (size_t)cap + sizeof(uint64_t)))) return reply_frame(s, f, 0, ENOMEM, NULL, 0);
     if ((err = folder_call(h, payload, f->len, reply, cap, &status, &reply_len)) == -1) {
-        if (h->above ? type != _IO_STAT : !h->write && !only_reads(payload, f->len)) {
+        if (is_io(payload) && !relayed(type)) err = ENOSYS;
+        else if (h->stat_only ? type != _IO_STAT : !h->write && !only_reads(payload, f->len)) {
             say(SLOG2_DEBUG1, "%s: msg type %#x refused: this path is read-only for the key", key->name, type);
             err = EACCES;
-        } else {
+        } else if (flight_add(&fl, n, h->token, f->request)) err = EINTR;
+        else {
             if (is_io(payload)) hdr->combine_len &= (uint16_t)~_IO_COMBINE_FLAG;
             /* A read may not ask the driver for more than the reply buffer we hold. */
             if (type == _IO_READ && f->len >= sizeof(struct _io_read) && ((struct _io_read *)payload)->nbytes > cap)
                 ((struct _io_read *)payload)->nbytes = cap;
-            flight_add(&fl, n, h->token, f->request);
             status = MsgSend(h->fd, payload, f->len, reply, cap);
             err = status == -1 ? errno : EOK;
             flight_remove(&fl);
@@ -559,16 +698,18 @@ static void work(struct link *s, struct frame *joining)
         if (f.kind == F_PATH && payload && f.path_len && f.path_len <= f.len && !payload[f.path_len - 1]) {
             char *out = NULL;
             uint32_t out_len = 0;
+            uint64_t token = 0;
             struct flight fl;
-            int err;
+            int err = EINTR;
 
             /* An open can wait, as a FIFO's does for its other end, so it can be interrupted like a call on an open file. */
-            flight_add(&fl, n, 0, f.request);
-            err = do_path(n, &f, payload, payload + f.path_len, &h, &out, &out_len);
-            flight_remove(&fl);
+            if (!flight_add(&fl, n, 0, f.request)) {
+                err = do_path(n, &f, payload, payload + f.path_len, &token, &out, &out_len);
+                flight_remove(&fl);
+            }
 
             say(SLOG2_DEBUG1, "%s: path request %u on %s, ioflag %#x mode %#o -> %s", key->name, f.subtype, payload, f.arg, f.mode, err ? strerror(err) : "ok");
-            f.token = h ? h->token : 0;
+            f.token = token;
             gone = reply_frame(s, &f, 0, (uint32_t)err, out, err ? 0 : out_len);
             free(out);
             if (gone) break;
@@ -590,15 +731,16 @@ static void work(struct link *s, struct frame *joining)
         }
         if (f.kind == F_MSG && f.len >= sizeof(uint16_t) && (!is_io(payload) || f.len >= sizeof(struct _io_combine))) {
             gone = do_msg(s, n, h, &f, payload);
-        } else if (f.kind == F_POLL && !h->above) {
+        } else if (f.kind == F_POLL && !h->stat_only) {
             struct pollfd p[2] = { { .fd = h->fd, .events = (short)f.arg }, { .fd = link_sock(s), .events = POLLIN } };
             struct flight fl;
-            int r, err;
+            int r = -1, err = EINTR;
 
-            flight_add(&fl, n, h->token, f.request);
-            r = poll(p, 2, f.cap == FOREVER ? -1 : (int)f.cap);
-            err = errno;
-            flight_remove(&fl);
+            if (!flight_add(&fl, n, h->token, f.request)) {
+                r = poll(p, 2, f.cap == FOREVER ? -1 : (int)f.cap);
+                err = errno;
+                flight_remove(&fl);
+            }
             /* The forwarder hung up while we waited. */
             gone = (r > 0 && p[1].revents && !p[0].revents) || reply_frame(s, &f, r > 0 ? p[0].revents : 0, r < 0 ? (uint32_t)err : 0, NULL, 0);
         } else {
@@ -639,21 +781,18 @@ static void hold_session(struct link *s, struct frame *hello, const char *from)
 static void *serve(void *arg)
 {
     struct conn *c = arg;
-    struct timeval limit = { .tv_sec = HANDSHAKE_SECONDS }, none = { 0 };
     char from[INET_ADDRSTRLEN];
     struct frame f;
     struct link *s;
 
     inet_ntop(AF_INET, &c->from.sin_addr, from, sizeof from);
-    /* Someone who connects and says nothing doesn't hold a thread here for long. */
-    setsockopt(c->sock, SOL_SOCKET, SO_RCVTIMEO, &limit, sizeof limit);
-    s = link_open(setup, c->sock, 1);
+    /* Someone who connects and proves no key doesn't hold a thread here for long. */
+    s = link_open(setup, c->sock, 1, HANDSHAKE_SECONDS);
     free(c);
     if (!s) {
         say(SLOG2_WARNING, "%s: turned away %s: it doesn't hold this key", key->name, from);
         return NULL;
     }
-    setsockopt(link_sock(s), SOL_SOCKET, SO_RCVTIMEO, &none, sizeof none);
     if (wait_prio) pthread_setschedprio(pthread_self(), wait_prio);
     if (!link_read(s, &f, sizeof f) && !f.len) {
         if (f.kind == F_HELLO) hold_session(s, &f, from);
@@ -677,7 +816,7 @@ static int serve_key(const struct key *k, int detail)
 {
     struct sockaddr_in addr = { .sin_family = AF_INET, .sin_port = htons((uint16_t)k->port), .sin_addr.s_addr = htonl(INADDR_ANY) };
     struct sigaction sa = { .sa_handler = on_cancel };
-    int one = 1, ls;
+    int one = 1, failing = 0, ls;
 
     key = k;
     log_start("srv", detail);
@@ -704,13 +843,15 @@ static int serve_key(const struct key *k, int detail)
         pthread_attr_t attr;
         pthread_t t;
 
-        if (!c) return 1;
-        if ((c->sock = accept(ls, (struct sockaddr *)&c->from, &len)) == -1) {
+        if (c) c->sock = accept(ls, (struct sockaddr *)&c->from, &len);
+        if (!c || c->sock == -1) {
+            /* Out of file descriptors or memory, most likely: said once, and tried again when some may be free. */
+            if (errno != EINTR && errno != failing) say(SLOG2_ERROR, "%s: can't take a new connection: %s", k->name, strerror(errno));
+            if (errno != EINTR) { failing = errno; usleep(100000); }
             free(c);
-            if (errno == EINTR) continue;
-            say(SLOG2_ERROR, "%s: accept: %s", k->name, strerror(errno));
-            return 1;
+            continue;
         }
+        failing = 0;
         setsockopt(c->sock, IPPROTO_TCP, TCP_NODELAY, &one, sizeof one);
         pthread_attr_init(&attr);
         pthread_attr_setdetachstate(&attr, PTHREAD_CREATE_DETACHED);
@@ -723,7 +864,8 @@ int main(int argc, char **argv)
 {
     static struct key keys[MAX_KEYS];
     const char *file = KEYS_FILE;
-    pid_t pids[MAX_KEYS];
+    static char names[MAX_KEYS][sizeof keys[0].name];
+    pid_t pids[MAX_KEYS], pid;
     int opt, n, i, status, detail = 0;
 
     while ((opt = getopt(argc, argv, "f:c:vK:")) != -1) {
@@ -751,6 +893,7 @@ int main(int argc, char **argv)
 
     /* One process for each key, so no process ever holds another key's secret or another key's user. */
     for (i = 0; i < n; i++) {
+        strcpy(names[i], keys[i].name);
         if ((pids[i] = fork()) == -1) { perror("fork"); return 1; }
         if (pids[i] == 0) {
             const struct key mine = keys[i];
@@ -761,8 +904,9 @@ int main(int argc, char **argv)
     memset(keys, 0, sizeof keys);
     if (rights_give_up(CHANGE_USER, 2)) { perror("giving up the right to change user"); return 1; }
 
-    /* If a key's process ends, the rest are stopped too: whoever starts this program sees it fail and starts it again whole. */
-    wait(&status);
-    for (i = 0; i < n; i++) kill(pids[i], SIGTERM);
+    /* A key's process that ends takes only its own key down. The others go on serving theirs. */
+    while ((pid = wait(&status)) != -1)
+        for (i = 0; i < n; i++)
+            if (pids[i] == pid) fprintf(stderr, "%s: the process for key %s ended. The key is not served until %s is started again\n", argv[0], names[i], argv[0]);
     return 1;
 }

@@ -1,7 +1,9 @@
 #include <errno.h>
+#include <fcntl.h>
 #include <poll.h>
 #include <stdlib.h>
 #include <string.h>
+#include <time.h>
 #include <unistd.h>
 #include <netinet/in.h>
 #include <netinet/tcp.h>
@@ -85,17 +87,35 @@ void link_watch(struct link *l, int seconds)
     setsockopt(l->sock, IPPROTO_TCP, TCP_KEEPCNT, &probes, sizeof probes);
 }
 
-struct link *link_open(void *setup, int sock, int server)
+struct link *link_open(void *setup, int sock, int server, int seconds)
 {
     struct link *l = calloc(1, sizeof *l);
-    int r = 0, err = ENOMEM;
+    struct timespec now, end;
+    int err = ENOMEM;
 
+    clock_gettime(CLOCK_MONOTONIC, &end);
+    end.tv_sec += seconds;
     if (l && (l->ssl = SSL_new(((struct setup *)setup)->ctx)) && SSL_set_fd(l->ssl, sock) == 1) {
-        if ((r = server ? SSL_accept(l->ssl) : SSL_connect(l->ssl)) == 1) {
-            l->sock = sock;
-            return l;
+        /* The whole handshake has the time limit, not each step of it: the socket doesn't block, and the waits are counted. */
+        fcntl(sock, F_SETFL, O_NONBLOCK);
+        for (;;) {
+            struct pollfd p = { .fd = sock, .events = POLLIN };
+            int r = server ? SSL_accept(l->ssl) : SSL_connect(l->ssl);
+            long ms;
+
+            if (r == 1) {
+                fcntl(sock, F_SETFL, 0);
+                l->sock = sock;
+                return l;
+            }
+            r = SSL_get_error(l->ssl, r);
+            if (r != SSL_ERROR_WANT_READ && r != SSL_ERROR_WANT_WRITE) { err = EACCES; break; }
+            clock_gettime(CLOCK_MONOTONIC, &now);
+            ms = (long)(end.tv_sec - now.tv_sec) * 1000 + (end.tv_nsec - now.tv_nsec) / 1000000;
+            if (ms <= 0) { err = ETIMEDOUT; break; }
+            if (r == SSL_ERROR_WANT_WRITE) p.events = POLLOUT;
+            poll(&p, 1, (int)ms);
         }
-        err = again(l->ssl, r) ? ETIMEDOUT : EACCES;
     }
     if (l && l->ssl) SSL_free(l->ssl);
     free(l);
