@@ -247,7 +247,7 @@ par=none bits=8 stopb=1 baud=57600 rows=0,0</pre>
         <p class="kept">Arm's own work kept 15.6 of 16 processor-seconds.</p>
       </li>
     </ol>
-    <p class="quiet">The machine is arithmetic on the host, not hardware. The serial line, arm's driver for it, the link and brain are what they are everywhere else on this page. Three runs gave the same picture, on the demo's own two machines, which have no security policy, and <code>demo/pole</code> runs both rounds with one command. Two more fixed priorities sit on this path: the serial driver's own, 24, and the machine's patience, 50 ms without a command before it stops pushing. The server set high was not tried with the pole.</p>
+    <p class="quiet">The machine is arithmetic on the host, not hardware. The serial line, arm's driver for it, the link and brain are what they are everywhere else on this page. Three runs gave the same picture, on the demo's own two machines, which have no security policy, and <code>demo/pole</code> runs both rounds with one command. Two more fixed numbers sit on this path: the serial driver's own priority, 24, and the machine's patience, 50 ms without a command before it stops pushing. The server set high was not tried with the pole.</p>
 
     <div class="rule">
       <h3>One rule: the network stack runs above every call</h3>
