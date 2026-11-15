@@ -1,0 +1,89 @@
+#!/bin/bash
+# A pole that stands only while brain's calls keep their priority on arm.
+#
+#   demo/pole
+#
+# arm's second serial port is wired to a simulated machine, demo/pole-machine: a cart with a pole standing on it,
+# drawn in this terminal. Nothing in it is hardware; the serial line and everything from there on is real. brain
+# runs the controller, an ordinary program at priority 30 that reads and writes /net/arm/dev/sersensor1, and a
+# priority-5 copy of files to arm beside it. Six seconds in, arm's two processors get 8 seconds of arm's own work at
+# priority 15. This happens twice:
+#
+#   1. arm's server carries each caller's priority (srv -c 40): the pole stands.
+#   2. arm's server runs every call at its own priority, 10: the controller's calls wait behind arm's work, and
+#      the pole falls.
+#
+# Needs what demo/two-machines needs, and python3 for the simulated machine. What it leaves in demo/run/: the
+# machine's state 100 times a second for each round (pole-carried.csv, pole-not-carried.csv), and both machines'
+# consoles (brain/console.log, arm/console.log), with arm's threads as pidin showed them while it was busy.
+command -v python3 >/dev/null || { echo "python3 isn't installed: the simulated machine needs it." >&2; exit 1; }
+sensor_rights=rw
+sensor_options=-b115200
+. "$(dirname "$0")/machines"
+
+# Both machines run in the background. Each one's console is a pair of pipes: what is written to console.in is typed
+# at its root prompt, and what it prints is kept in console.log.
+for m in arm brain; do
+    rm -f "$run/$m/console.in" "$run/$m/console.out" "$run/$m/console.log"
+    mkfifo "$run/$m/console.in" "$run/$m/console.out"
+    cat "$run/$m/console.out" > "$run/$m/console.log" &
+    readers="$readers $!"
+done
+rm -f "$run/arm/sensor.in" "$run/arm/sensor.out"
+mkfifo "$run/arm/sensor.in" "$run/arm/sensor.out"
+machine arm udp=127.0.0.1:7708,localaddr=127.0.0.1:7707 -monitor none -serial "pipe:$run/arm/console" \
+    -chardev "pipe,id=sensor,path=$run/arm/sensor" -device isa-serial,chardev=sensor,iobase=0x2e8,irq=5 </dev/null >/dev/null 2>&1 &
+arm=$!
+sleep 2
+machine brain udp=127.0.0.1:7707,localaddr=127.0.0.1:7708 -monitor none -serial "pipe:$run/brain/console" </dev/null >/dev/null 2>&1 &
+brain=$!
+trap 'kill $arm $brain $readers 2>/dev/null' EXIT
+
+on() { echo "$2" > "$run/$1/console.in"; }                  # on <machine> '<command>': types it at the machine's prompt
+seen() { grep -q "$2" "$run/$1/console.log" 2>/dev/null; }  # seen <machine> <text>: has its console printed it?
+
+echo "Starting arm and brain..."
+until seen arm "Startup complete" && seen brain "Startup complete"; do sleep 1; done
+sleep 2
+on arm ""; on brain ""
+# The quotes in the middle of the last word keep the typed command itself from being taken for its answer.
+on brain "dd if=/dev/urandom of=/data/big bs=1024k count=20 2>/dev/null; until ls /net/arm/dev/sersensor1 >/dev/null 2>&1; do sleep 1; done; echo arm is the''re"
+until seen brain "arm is there"; do sleep 1; done
+
+threads="pidin -F '%N %p %J' | grep -E 'srv|hog|devc-sensor|io-sock' | sort | uniq -c | sort -k3 -n -r"
+round() {  # round <name for the files> <what arm's server is told>
+    on arm "slashnet stop; printf 'serve /etc/slashnet/keys $2\nuser qnxuser\n' > /data/var/etc/slashnet.conf; slashnet start"
+    sleep 3
+    on brain "touch /data/copying; on -p 5 sh -c 'while [ -e /data/copying ]; do cp /data/big /net/arm/data/shared/big.copy; done' &"
+    on brain "on -p 30 balance /net/arm/dev/sersensor1 &"
+    # Six seconds in, arm's own work starts. Three seconds later arm's threads are listed, by a shell that was started
+    # with the work at priority 20, above the work and below the controller: one started later would wait for the
+    # work to end.
+    (sleep 6; on arm "on -p 20 sh -c \"hog 8 15 2 & sleep 3; echo; echo == threads; $threads; echo == end\" &") &
+    python3 "$repo/demo/pole-machine" "$run/arm/sensor.in" "$run/arm/sensor.out" --seconds 22 --busy 6:8 --draw --log "$run/pole-$1.csv" || true
+    rounds=$((rounds + 1))
+    # arm's work says how much processor time it got when its 8 seconds are over.
+    until [ "$(grep -c 'processor-seconds' "$run/arm/console.log")" -ge $rounds ]; do sleep 1; done
+    on brain "rm /data/copying; slay -f balance"
+    sleep 2
+}
+
+echo
+echo "1. arm carries each caller's priority (srv -c 40). The controller on brain runs at priority 30; arm's own work, at 15."
+round carried 40
+carried=$(grep -c "longest wait" "$run/brain/console.log")
+echo
+echo "2. arm runs every call at its server's own priority, 10. Nothing else has changed."
+round not-carried ""
+
+echo
+echo "arm's threads while it was busy, in round 1 and then in round 2: how many, whose, at what priority, in what state"
+echo "(pidin, from demo/run/arm/console.log):"
+tr -d '\r' < "$run/arm/console.log" | awk '/^== threads$/ { show = 1; next } /^== end$/ { show = 0; print "" } show'
+echo "Brain's controller in round 1, its three seconds with the longest wait (demo/run/brain/console.log):"
+grep "longest wait" "$run/brain/console.log" | head -n "$carried" | tr -d '\r' | sed 's/^# //' | sort -n -k8 | tail -3
+echo
+echo "arm's own work, in round 1 and then in round 2:"
+grep 'processor-seconds' "$run/arm/console.log" | tr -d '\r' | sed 's/^# //'
+echo
+echo "The machine's state over time: demo/run/pole-carried.csv and demo/run/pole-not-carried.csv"

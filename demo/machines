@@ -1,0 +1,95 @@
+# Sourced by demo/two-machines and demo/pole. Builds the programs and the two machines' disks, and defines
+# machine(), which starts one of them in QEMU. Set before sourcing:
+#
+#   sensor_rights    what the demo's key may do with arm's second serial port: ro (the default) or rw
+#   sensor_options   options for that port's driver, such as -b115200
+set -e
+repo=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
+run=$repo/demo/run
+[ -n "$QNX_HOST" ] || { echo "Set up the QNX SDP 8.0 environment first: source <your SDP>/qnxsdp-env.sh" >&2; exit 1; }
+qemu=${QEMU:-qemu-system-x86_64}
+command -v "$qemu" >/dev/null || { echo "$qemu isn't installed." >&2; exit 1; }
+
+make -C "$repo" >/dev/null
+bin=$repo/build/x86_64
+mkdir -p "$run"
+
+# One key, made here because both disks are built here. On real machines `slashnet key` makes it on the machine that
+# owns the devices. It lets brain read arm's sensor and use its I2C bus, its console port and one folder, as the ordinary user
+# qnxuser.
+if [ ! -e "$run/demo.key" ]; then
+    (umask 077; printf 'key demo\n  secret %s\n' "$(openssl rand -hex 32)" > "$run/demo.key")
+fi
+(umask 077; { cat "$run/demo.key"; printf '  port 7333\n  user qnxuser\n  allow %s /dev/sersensor1\n  allow rw /dev/i2c0\n  allow rw /dev/ser1\n  allow rw /data/shared\n' "${sensor_rights:-ro}"; } > "$run/arm.keys")
+printf 'machine arm 10.77.7.2 7333 /etc/slashnet/arm.key\nuser qnxuser\n' > "$run/brain.conf"
+printf 'serve /etc/slashnet/keys 40\nuser qnxuser\n' > "$run/arm.conf"
+# Calls keep their priority up to 40, and a call is only as urgent as the network stack that brings it. io-sock runs at
+# priority 21 unless its config file says otherwise, so both machines start it at 41.
+printf 'qnx.priority="41"\n' > "$run/io-sock.conf"
+echo "This file is on arm's disk." > "$run/hello"
+
+# What goes onto each machine's disk: the two programs, the command, the settings file and its key.
+for m in brain arm; do
+    mkdir -p "$run/$m/local/snippets"
+    cat > "$run/$m/local/snippets/system_files.custom" <<EOF
+[perms=0555] bin/fwd=$bin/fwd
+[perms=0555] bin/srv=$bin/srv
+[perms=0555] bin/slashnet=$repo/slashnet
+[perms=0644] etc/io-sock.conf=$run/io-sock.conf
+EOF
+    echo '#define __IOSOCK_OPTIONS__ -o config=/system/etc/io-sock.conf' > "$run/$m/local/snippets/definitions.custom"
+    # The one line in the machine's start-up that starts it.
+    echo "slashnet start" > "$run/$m/local/snippets/post_start.custom"
+done
+cat > "$run/brain/local/snippets/data_files.custom" <<EOF
+[uid=1000 gid=1000 dperms=0700 type=dir] var/etc/slashnet
+[uid=1000 gid=1000 perms=0600] var/etc/slashnet/arm.key=$run/demo.key
+[perms=0644] var/etc/slashnet.conf=$run/brain.conf
+EOF
+# brain gets two programs that talk to an I2C bus, QNX's own isendrecv and one that prints a TMP105's temperature,
+# and the one that balances demo/pole's pole.
+echo "[perms=0555] bin/temperature=$bin/tests/temperature" >> "$run/brain/local/snippets/system_files.custom"
+echo "[perms=0555] bin/balance=$bin/tests/balance" >> "$run/brain/local/snippets/system_files.custom"
+[ -e "$QNX_TARGET/x86_64/bin/isendrecv" ] && echo "[perms=0555] bin/isendrecv=$QNX_TARGET/x86_64/bin/isendrecv" >> "$run/brain/local/snippets/system_files.custom"
+# arm also gets the two drivers. They start before slashnet, as the same ordinary user. The serial port's driver gets
+# the abilities a serial driver needs: a name under /dev, a device number, the port and its interrupt. The I2C bus's
+# driver gets a name under /dev and I/O ports, and the two lines before it let its user ask the PCI server where the
+# controller is, as mkqnximage's own start-up does for the network stack. hog is arm's own work, for demo/pole.
+echo "[perms=0555] bin/devc-sensor=$bin/devc-sensor" >> "$run/arm/local/snippets/system_files.custom"
+echo "[perms=0555] bin/i2c-piix4=$bin/i2c-piix4" >> "$run/arm/local/snippets/system_files.custom"
+echo "[perms=0555] bin/hog=$bin/tests/hog" >> "$run/arm/local/snippets/system_files.custom"
+cat > "$run/arm/local/snippets/post_start.custom" <<EOF
+on -u 1000:1000 -A nonroot,allow,pathspace -A nonroot,allow,public_channel -A nonroot,allow,rsrcdbmgr -A nonroot,allow,io -A nonroot,allow,interrupt devc-sensor $sensor_options
+chmod a+r /dev/shmem/pci/pci_db
+setfacl -m user:1000:rw /dev/shmem/pci/pci_hw /dev/shmem/pci/pci_sync
+on -u 1000:1000 -A nonroot,allow,pathspace -A nonroot,allow,public_channel -A nonroot,allow,io i2c-piix4
+slashnet start
+EOF
+cat > "$run/arm/local/snippets/data_files.custom" <<EOF
+[uid=1000 gid=1000 dperms=0700 type=dir] var/etc/slashnet
+[uid=1000 gid=1000 perms=0600] var/etc/slashnet/keys=$run/arm.keys
+[perms=0644] var/etc/slashnet.conf=$run/arm.conf
+[uid=1000 gid=1000 dperms=0755 type=dir] shared
+[uid=1000 gid=1000 perms=0644] shared/hello=$run/hello
+EOF
+
+echo "Building the two disks (a minute or two the first time)..."
+(cd "$run/brain" && mkqnximage --noprompt --type=qemu --arch=x86_64 --hostname=brain --ip=10.77.7.1 --ssh-ident=none --force --build >build.log 2>&1) || { tail -20 "$run/brain/build.log" >&2; exit 1; }
+(cd "$run/arm" && mkqnximage --noprompt --type=qemu --arch=x86_64 --hostname=arm --ip=10.77.7.2 --ssh-ident=none --force --build >build.log 2>&1) || { tail -20 "$run/arm/build.log" >&2; exit 1; }
+
+# QEMU is asked for one processor model rather than passing the host's through: on an Intel Xeon 6975P-C with
+# QEMU 8.2.2, QNX 8.0.0's kernel stops at once with -cpu host and starts with this one. CPU=host uses yours as it is.
+if [ -w /dev/kvm ]; then cpu="--enable-kvm -cpu ${CPU:-Icelake-Server}"; else cpu="-cpu max"; fi
+# The link between the two is UDP on this host. Over QEMU's TCP link, small packets waited tens of milliseconds for the
+# host's own TCP to send them on.
+machine() {  # machine <name> <network end> <its serial ports...>
+    local m=$1 net=$2 mac=01
+    [ "$m" = arm ] && mac=02
+    shift 2
+    # QEMU takes this shell's place, so the process started here is QEMU itself and stopping it stops the machine.
+    cd "$run/$m" && exec "$qemu" -smp 2 $cpu -m 1G -nographic -kernel output/ifs.bin \
+        -drive file=output/disk-qemu.vmdk,if=ide,id=drv0 \
+        -netdev "socket,id=net0,$net" -device virtio-net-pci,netdev=net0,mac=52:54:00:77:07:$mac \
+        -object rng-random,filename=/dev/urandom,id=rng0 -device virtio-rng-pci,rng=rng0 "$@"
+}
+
