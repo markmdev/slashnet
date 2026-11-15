@@ -85,6 +85,8 @@ make_key() {
         echo "  user $user"
         while [ $# -ge 2 ]; do echo "  allow $1 $2"; shift 2; done
     } >> "$keys"
+    owner=$(setting user | head -1)
+    [ "$owner" ] && chown "$owner" "$(dirname "$keys")" "$keys" "$file"
     echo "The key is in $file. Copy that file to the other machine and name it on a 'machine' line in its settings file."
     echo "Run 'slashnet start' here to serve it."
 }

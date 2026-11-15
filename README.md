@@ -48,6 +48,11 @@ d---------  1 qnxuser qnxuser 0 2026-11-15 10:00 b        nobody may enter; the 
 # slashnet status
 /net/b is 10.77.7.2 port 7333, with the key demo
 reachable: no: No route to host
+last answered: 2026-11-15 10:00:41
+sessions so far: 1
+connections: 0, 0 of them idle
+open files: 0
+calls: 36, with no answer: 0
 # cat /net/b/data/shared/hello
 cat: /net/b/data/shared/hello: No route to host
 ```
