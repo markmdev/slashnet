@@ -253,6 +253,15 @@ Two QNX 8.0 machines in QEMU, brain (the user) and arm (the owner), both program
 | `echo x > /net/arm/dev/sersensor1` | Permission denied. |
 | The priority test above, with its 5,000 calls made on the sensor's device | Worst call, two runs each: 7.2 s and 7.2 s without a carried priority; 3.2 ms and 2.8 ms with `-c 40`. With arm idle the worst was 4.2 ms, and the middle call takes 0.6 to 0.7 ms. |
 
+**The plain delay**, on 15 November, in the same setup with arm idle: one million device-control calls on the sensor's device, one straight after another, at priority 30.
+
+| | Middle call | 99 in 100 within | Slowest |
+|---|---|---|---|
+| From brain, through `/net/arm/dev/sersensor1` | 0.82 ms | 1.16 ms | 3.79 ms |
+| On arm itself, on `/dev/sersensor1` | 0.03 ms | 0.07 to 0.09 ms | 1.76 to 1.85 ms |
+
+So a call across the link costs about 0.8 ms more than the same call at home, on these emulated machines, and none of the million took 10 ms. The run on arm was made three times and the one from brain once.
+
 **The link cut**, in the same setup: the two machines are emulated, so no cable is pulled, and arm's network link is cut for 8 seconds while three programs on brain hold its files open: one reading a file every half second (`tests/hold`), `cat` waiting on arm's serial port, one waiting in `poll()`.
 
 | Seconds after the link is cut | On brain |
