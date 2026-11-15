@@ -2,28 +2,33 @@
 # Runs every program this machine ships against another machine's files and devices under /net, and prints which
 # work unchanged and why the rest don't.
 #
-#   compat/run [-m] [-v] <folder> <serial port> <disk>
+#   compat/run [-m] [-v] [-r <root>] <folder> <serial port> <disk>
 #
 # The three are on the other machine, under /net: a folder this may fill and empty, such as /net/arm/data/compat,
 # and a port and a disk it only reads, such as /net/arm/dev/ser1 and /net/arm/dev/hd0. The same port and disk
 # names on this machine are what each program's result is held against. -m prints the table as Markdown, -v what
-# each run printed.
+# each run printed. -r says where the other machine's root is when it isn't /net/<name>, to try the same programs
+# through something else: -r /mnt/nfs for a network file system mounted there.
 
-markdown=0 verbose=0
+markdown=0 verbose=0 root=
 while [ "${1#-}" != "$1" ]; do
-  case $1 in -m) markdown=1;; -v) verbose=1;; esac
+  case $1 in -m) markdown=1;; -v) verbose=1;; -r) root=$2; shift;; esac
   shift
 done
-[ $# = 3 ] || { sed -n '2,10p' "$0" | cut -c3-; exit 2; }
+[ $# = 3 ] || { sed -n '2,11p' "$0" | cut -c3-; exit 2; }
 there=$1/compat.$$ port=$2 disk=$3
-list=$(dirname "$0")/programs
+[ -n "$root" ] || root=$(echo "$1" | cut -d/ -f1-3)
+list=$(realpath "$(dirname "$0")")/programs
 work=${TMPDIR:-/tmp}/compat.$$
-near() { echo "/${1#/net/*/}"; }    # the same name on this machine
+near() { echo "${1#"$root"}"; }      # the same name on this machine
 
-mkdir -p "$work/seed" || exit 1
+mkdir -p "$work/seed" "$work/here" "$there" || exit 1
 work=$(realpath "$work")
 here=$work/here
-trap 'rm -rf "$work" "$there"' EXIT
+trap 'cd /; rm -rf "$work" "$there"' EXIT
+# An ordinary user's sed -i, patch, dos2unix and unix2dos fail on any file, local ones too, when the folder they are
+# started in isn't that user's to write.
+cd "$work" || exit 1
 
 s=$work/seed
 mkdir -p $s/sub/deep $s/empty
@@ -44,17 +49,23 @@ ln -s fruit $s/link
 gzip -c $s/fruit > $s/notes.gz
 uuencode $s/numbers numbers > $s/encoded.uu
 
-# A fresh copy of the same files, with the same dates, for each run.
+# A fresh copy of the same files, with the same dates, in a folder of its own for each run: what one program leaves
+# behind can't reach the next.
 fresh() {
-  rm -rf "$1" && cp -RP $s "$1" && find "$1" ! -type l | xargs touch -t 202601020304.05
+  cp -RP $s "$1" && find "$1" ! -type l | xargs touch -t 202601020304.05
 }
 
 # try <folder> <port> <disk> <file for what it printed>
 try() {
-  fresh "$1" > "$4" 2>&1 || { echo "could not put the files there" >> "$4"; return; }
-  D=$1 P=$2 K=$3 timeout 30 sh -c "$command" > "$4" 2>&1 < /dev/null
-  echo "ended with $?" >> "$4"
-  sed "s|$1|D|g" "$4" > "$4.plain"
+  D=$1/$name
+  if fresh "$D" > "$4" 2>&1; then
+    D=$D P=$2 K=$3 timeout 30 sh -c "$command" > "$4" 2>&1 < /dev/null
+    echo "ended with $?" >> "$4"
+  else
+    echo "could not put the files there" >> "$4"
+  fi
+  sed "s|$D|D|g" "$4" > "$4.plain"
+  rm -rf "$D" 2>/dev/null
 }
 
 row() {
@@ -62,7 +73,7 @@ row() {
 }
 
 [ $markdown = 1 ] && { echo "| Program | Result | |"; echo "|---|---|---|"; }
-works=0 differs=0 nopath=0 nottried=0 unlisted=0 all=0
+works=0 refused=0 differs=0 nopath=0 nottried=0 unlisted=0 all=0
 for name in $(for dir in $(echo "$PATH" | tr : ' '); do ls "$dir"; done | sort -u); do
   file=$(which "$name" 2>/dev/null) || continue
   [ -f "$file" ] && [ -x "$file" ] || continue
@@ -78,11 +89,16 @@ for name in $(for dir in $(echo "$PATH" | tr : ' '); do ls "$dir"; done | sort -
     try "$here" "$(near "$port")" "$(near "$disk")" "$work/near"
     try "$there" "$port" "$disk" "$work/far"
     if cmp -s "$work/near.plain" "$work/far.plain"; then
-      works=$((works + 1)); row "$name" "works" ""
+      # The same answer from both machines is no result when the answer is that this user may not.
+      if grep -q -e 'Permission denied' -e 'Operation not permitted' "$work/near.plain"; then
+        refused=$((refused + 1)); row "$name" "refused on both" "this user may not on this machine either: $(grep -e 'Permission denied' -e 'Operation not permitted' "$work/near.plain" | head -1)"
+      else
+        works=$((works + 1)); row "$name" "works" ""
+      fi
     else
       differs=$((differs + 1))
       why=$(grep "^why $name " "$list" | cut -d' ' -f3-)
-      [ -n "$why" ] || why=$(diff "$work/near.plain" "$work/far.plain" | grep '^>' | head -1 | cut -c3-)
+      [ -n "$why" ] || why=$(diff "$work/near.plain" "$work/far.plain" | grep -e '^> ' -e '^[+][^+]' | head -1 | sed 's/^[>+] *//')
       row "$name" "doesn't work" "$why"
     fi
     [ $verbose = 1 ] && { echo "  $command"; sed 's/^/    here:  /' "$work/near.plain"; sed 's/^/    there: /' "$work/far.plain"; }
@@ -94,5 +110,6 @@ for name in $(for dir in $(echo "$PATH" | tr : ' '); do ls "$dir"; done | sort -
   esac
 done
 echo
-echo "$all programs. $((works + differs)) work on a file or a device: $works work unchanged on the other machine's, $differs don't."
+echo "$all programs. $((works + refused + differs)) work on a file or a device: $works work unchanged on the other machine's, $differs don't$([ $refused = 0 ] || echo ", $refused are refused to this user on both machines")."
 echo "$nopath take no file or device. $nottried were not tried. $unlisted are not in the list."
+rm -rf "$there" 2> "$work/left" || echo "Could not empty $there afterwards: $(head -1 "$work/left")"

@@ -128,7 +128,11 @@ Two small programs and no kernel or network-stack changes:
 
 ## What works through it
 
-Of the 199 programs in the QNX 8.0 image that mkqnximage builds, 97 work on a file or a device. 95 of them work unchanged on the other machine's files and devices, and the two that don't are `mount` and `umount`. [The table](#every-program-in-the-image) is below, with the one command that makes it.
+Of the 199 programs in the QNX 8.0 image that mkqnximage builds, 97 work on a file or a device. Through `/net`, 95 of them work unchanged on the other machine's files and devices; the two that don't are `mount` and `umount`. Through QNX's own network file system, 89 do.
+
+Five of the 97 use a device and not a file: `stty` and `on` use a serial port, `fdisk`, `mount` and `umount` a disk. The other 92 use files and folders, which a network file system carries too. Of the five, three work through `/net` and none through the network file system.
+
+Those counts were made as root with no security policy. As an ordinary user under an enforced policy, 93 work unchanged through `/net`, and two more are refused on both machines alike: that user may not read a disk or trace the kernel on its own machine either. [The table](#every-program-in-the-image) is below, with the one command that makes it.
 
 - **Files and devices already open:** read, write, seek, device control, a program's own message types, `select()` and `poll()`, file locks, permissions, owners, times, access lists, truncating.
 - **Paths:** open and create, `stat` and `lstat`, remove, rename, make a folder or a FIFO, hard and symbolic links, reading a link. A link is followed on the machine it is on.
@@ -450,19 +454,37 @@ arm logged that brain stopped answering in the same second as brain did, and clo
 | A file on arm, 1,500 reads of 256 bytes | 1,309 ran into the limit, the slowest back after 41.3 ms. The 48,896 bytes the others read are the file's first 48,896 bytes. |
 | The sensor, 500 reads | 472 ran into the limit, the slowest back after 41.2 ms. 88 readings arrived, numbers 5219 to 5306 in order, none missing and none cut. |
 
-**Against QNX's network file system**, on 14 November, for the results page's comparison. An image made by mkqnximage has the client, `fs-nfs3`, and no server. arm's server was `nfsd` and `rpcbind` as they come in the SDP, under `target/qnx/x86_64/usr/sbin`, with `librpc.so.2` and `etc/netconfig` from the same tree, copied onto arm and started by hand with `/dev` in `/etc/exports`. brain mounted it with `fs-nfs3`.
+**Against QNX's network file system**, on 14 November for the results page's comparison, and on 15 November for [every program in the image](#every-program-in-the-image). An image made by mkqnximage has the client, `fs-nfs3`, and no server. arm's server was `nfsd` and `rpcbind` as they come in the SDP, under `target/qnx/x86_64/usr/sbin`, with `librpc.so.2` and `etc/netconfig` from the same tree, copied onto arm and started by hand with `/dev` in `/etc/exports`, and on 15 November a folder for the programs' files beside it, both with `-root=0`. brain mounted them with `fs-nfs3`.
+
+**An Intel brain and an ARM arm**, on 15 November. arm was a QNX 8.0 image that mkqnximage builds for 64-bit ARM (`--arch=aarch64le`: QEMU's `virt` machine with two Cortex-A57 processors), brain the Intel machine of the runs above. No security policy, root, a key for arm's root. The ARM machine is emulated in software on the same Intel host, so its times say nothing about ARM hardware.
+
+- **Every program**, `compat/run` on brain against arm: 92 of the 97 work unchanged. Besides `mount` and `umount`, the three that differ are `stty`, `on` and `fdisk`, and they are right to: they print arm's own port speed (38400, where brain's port has 57600) and arm's own disk layout, the same bytes the two commands print on arm itself. Five of six runs gave this. In the other one, the first after a run that was cut short, `mkdir -p` and `realpath` also failed, with "Resource busy" for folders on arm, until arm's server was started again. It didn't happen again, with a run cut short on purpose either, and its cause isn't found.
+- **Priority.** 2,000 device-control calls at priority 30 on arm's serial port, a priority-5 copy loop through the same forwarder, and arm's two processors busy with arm's own work at priority 15 for 8 seconds. With `-c 40` the slowest call took 5.06 ms. Without it the slowest took 8.00 s. One run each.
+- **The other way round**, the ARM machine as the user of an Intel machine's devices: `isendrecv` and `temperature` on the ARM machine read the Intel machine's thermometer through `/net` (`15h 80h` and 21.5 degrees, then 30.0 degrees after it was warmed), `stty` and `cat` read its sensor port, and 300 device-control calls on each device were all answered.
 
 ## Every program in the image
 
-`compat/run` tries every program a machine ships against another machine's files under `/net`:
+`compat/run` tries every program a machine ships against another machine's files and devices:
 
 ```
 compat/run /net/arm/data/compat /net/arm/dev/ser1 /net/arm/dev/hd0
+compat/run -r /mnt/nfs /mnt/nfs/data/compat /mnt/nfs/dev/ser1 /mnt/nfs/dev/hd0
 ```
 
-`compat/programs` lists, for each program, a command that uses a file, a serial port or a disk. Each command runs twice: on a small folder of files on this machine, and on a copy of the folder on the other machine. A program works when both runs print the same and end with the same status. A program in the image that the list doesn't name is reported, so the count can't leave one out.
+The second line tries the same programs through something else that puts the other machine's root on this one: here QNX's network file system, mounted under `/mnt/nfs`.
 
-On 14 November 2026, on the two emulated machines with no security policy, as root with a key for arm's root:
+`compat/programs` lists, for each program, a command that uses a file, a serial port or a disk. Each command runs twice, each time on a fresh copy of a small folder of files: once on this machine, once on the other. A program works when both runs print the same and end with the same status. When what both print is a refusal, "Permission denied" or "Operation not permitted", the row says "refused on both" and doesn't count as working. A program in the image that the list doesn't name is reported, so the count can't leave one out.
+
+| Of the 97, on the two emulated machines | Work unchanged | Refused on both | Don't |
+|---|---|---|---|
+| Through `/net`, as root with a key for arm's root, no security policy (14 November, and again on 15 November) | 95 | none | 2: `mount`, `umount` |
+| Through `/net`, as the ordinary user `qnxuser`, security policy enforced (15 November) | 93 | 2: `fdisk`, `tracelogger` | 2: `mount`, `umount` |
+| Through the network file system, as root, no security policy (15 November) | 89 | none | 8: `stty`, `on`, `fdisk`, `mount`, `umount`, `getfacl`, `setfacl`, `getconf` |
+
+- **As an ordinary user under the policy.** `qnxuser` logged in over ssh, under a login type of its own in brain's policy. Its rules are the ones QNX's policy generator wrote after watching one run: it may start programs and reach the system log, the disk's and the serial port's drivers, the random-number and pipe services, the network stack and the forwarder. The key's calls ran on arm as `qnxuser` too. `fdisk` gets "Permission denied" from both machines, because the disk is root's, and `tracelogger` gets "Operation not permitted" from both, because this policy lets nobody trace the kernel. The image with the policy has four more programs, all the policy's own, and they are not tried.
+- **Through the network file system.** arm exported `/dev` and a folder, and brain mounted both under `/mnt/nfs`. The five programs that use a device fail: `stty` says "Not a terminal device", and `fdisk` can't ask the disk what it is. `getfacl` and `setfacl` fail because the network file system carries no access lists. `getconf` is told the network file system's own limit on a name's length, 255, where the disk's is 510. In one of three runs the run could not remove its own folder afterwards: `rm -rf` of folders that `mkdir -p` had made a moment before said "Directory not empty".
+
+The table below is the first row's run:
 
 **199 programs. 97 work on a file or a device: 95 work unchanged on the other machine's, 2 don't. 62 take no file or device. 40 were not tried:** drivers, services, start-up scripts, the kernel, programs that need a person at a terminal, and two whose own libraries are missing from the image.
 
@@ -678,7 +700,7 @@ On 14 November 2026, on the two emulated machines with no security policy, as ro
 - `i2c-piix4` does the SMBus transactions listed above and no block transfers, so a device that wants a longer message than a command and two bytes can't be used through it. It asks the chip whether a transaction is over; it takes no interrupt. It was tried on QEMU's PIIX4 only, never on a real one.
 - `mount` doesn't work on a disk under `/net`: a file system is mounted by the driver of the disk it is on. Mount it on the machine that has the disk, and use it through `/net`.
 - A mapped file can't be written through the mapping, and two machines don't share memory through one. Calls that carry an address in the caller's memory, and passing a file descriptor, can't cross a network either.
-- Both machines must be the same processor type: fields cross the wire as they sit in memory.
+- Fields cross the wire as they sit in memory, so both machines must order their bytes the same way and lay a message out alike. QNX 8.0's two processor types do, and an Intel brain with a 64-bit ARM arm is [tried above](#tried-on-14-and-15-november-2026). A machine that orders its bytes the other way would not work.
 - A program that looks a service up by name alone, with no path, doesn't find one on the other machine.
 - `stat` of a folder above a key's listed paths shows that folder's real owner, permissions and times.
 - A call that asks a driver to send the caller an event later (`ionotify()` is carried; a driver's own notify commands are not) doesn't work: the event can't cross.
