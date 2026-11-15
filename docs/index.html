@@ -19,6 +19,7 @@
   <nav>
     <a href="#qnet">Qnet</a>
     <a href="#call">A call's path</a>
+    <a href="#drivers">Drivers</a>
     <a href="#priority">Priority</a>
     <a href="#cost">Cost</a>
     <a href="#programs">Programs</a>
@@ -79,7 +80,7 @@ par=none bits=8 stopb=1 baud=57600 rows=0,0</pre>
     </table>
     <p class="quiet">Where the cells come from. Qnet, from QNX's own pages for 7.1: <a href="https://www.qnx.com/developers/docs/7.1/com.qnx.doc.neutrino.prog/topic/qnet_HDSITWK.html">How does it work?</a> for messages and paths, <a href="https://www.qnx.com/developers/docs/7.1/com.qnx.doc.neutrino.prog/topic/qnet_WHEQTCPNFS.html">When should you use Qnet, TCP/IP, or NFS?</a> and <a href="https://www.qnx.com/developers/docs/7.1/com.qnx.doc.neutrino.user_guide/topic/security_Qnet.html">Qnet in Securing Your System</a> for trust, authentication and user IDs, <a href="https://www.qnx.com/developers/docs/7.1/com.qnx.doc.neutrino.utilities/topic/l/lsm-qnet.so.html">lsm-qnet.so</a> for its options, none of which encrypts, and for how it starts with <code>io-pkt</code>, <a href="https://www.qnx.com/developers/docs/7.1/com.qnx.doc.neutrino.sys_arch/topic/qnet_DISTRIB.html">QNX Neutrino distributed</a> for starting programs, and <a href="https://www.qnx.com/developers/docs/7.1/com.qnx.doc.neutrino.prog/topic/qnet_LOCSERVICUSEGNS.html">Locating services using GNS</a>. That QNX 8.0 doesn't include it is in 8.0's <a href="https://www.qnx.com/developers/docs/relnotes8.0/com.qnx.doc.discontinuation_notice/topic/networking.html">discontinuation notice</a>.</p>
     <p class="quiet">Those pages don't say what happens to a caller's priority. Becker, Dasari and Casini measured it on QNX 7.1 and found that <q>priority inheritance works across node boundaries</q> (<a href="https://retis.santannapisa.it/~d.casini/papers/2023/RTAS2023/Becker_RTAS2023.pdf">On the QNX IPC</a>, RTAS 2023). So carrying the priority is something this keeps, not something it has first.</p>
-    <p class="quiet">The network file system: <a href="#nfs">section 08</a> for what was tried here, QNX 8.0's <a href="https://www.qnx.com/developers/docs/8.0/com.qnx.doc.neutrino.utilities/topic/f/fs-nfs3.html">fs-nfs3</a> and <a href="https://www.qnx.com/developers/docs/8.0/com.qnx.doc.neutrino.utilities/topic/e/exports.html">exports</a> pages, and version 3 of its protocol, <a href="https://www.rfc-editor.org/rfc/rfc1813">RFC 1813</a>.</p>
+    <p class="quiet">The network file system: <a href="#nfs">section 09</a> for what was tried here, QNX 8.0's <a href="https://www.qnx.com/developers/docs/8.0/com.qnx.doc.neutrino.utilities/topic/f/fs-nfs3.html">fs-nfs3</a> and <a href="https://www.qnx.com/developers/docs/8.0/com.qnx.doc.neutrino.utilities/topic/e/exports.html">exports</a> pages, and version 3 of its protocol, <a href="https://www.rfc-editor.org/rfc/rfc1813">RFC 1813</a>.</p>
   </div>
 </section>
 
@@ -87,12 +88,12 @@ par=none bits=8 stopb=1 baud=57600 rows=0,0</pre>
   <h2><span>02</span>How a call travels from brain to arm and back</h2>
   <div>
     <p>Two small programs, and no change to the kernel or the network stack. <code>fwd</code> runs on the machine that uses the devices, and <code>srv</code> on the machine that owns them.</p>
-    <p class="quiet">The driver drawn here is the demo sensor's own, <code>devc-sensor</code>, written for this entry with QNX's Character I/O and UART driver kit. It knows nothing of the network, and slashnet knows nothing of it. QNX's own serial driver, <code>devc-ser8250</code>, is reached the same way.</p>
+    <p class="quiet">The driver drawn here is <code>i2c-piix4</code>, written for this entry with QNX's I2C driver kit, for a bus QNX 8.0 has no driver for. It knows nothing of the network, and slashnet knows nothing of it. QNX's own serial driver, <code>devc-ser8250</code>, is reached the same way.</p>
 
     <figure class="call" id="fig-call">
       <div class="machine">
         <p class="who"><b>brain</b>uses the devices</p>
-        <div class="node"><code>cat</code>Any stock program. It opens a path and sends ordinary messages.</div>
+        <div class="node"><code>isendrecv</code>QNX's own program, unchanged. It opens a path and sends an I2C call.</div>
         <div class="link"><em>1</em><i></i><s></s></div>
         <div class="node ours"><b>fwd</b>The resource manager for everything under <code>/net/arm</code>.</div>
       </div>
@@ -105,12 +106,12 @@ par=none bits=8 stopb=1 baud=57600 rows=0,0</pre>
         <p class="who"><b>arm</b>owns the devices</p>
         <div class="node ours"><b>srv</b>One process for each key. It alone decides who may open what.</div>
         <div class="link"><em>3</em><i></i><s></s></div>
-        <div class="node"><code>devc-sensor</code>The sensor's driver, built with QNX's driver kit. Its device is <code>/dev/sersensor1</code>.</div>
+        <div class="node"><code>i2c-piix4</code>The I2C bus's driver, built with QNX's I2C driver kit. Its device is <code>/dev/i2c0</code>.</div>
       </div>
     </figure>
 
     <ol class="steps">
-      <li><b>The program opens <code>/net/arm/dev/sersensor1</code></b> and sends what it always sends: read, write, device control. It doesn't know the network is there.</li>
+      <li><b>The program opens <code>/net/arm/dev/i2c0</code></b> and sends what it always sends, here a device-control call. It doesn't know the network is there.</li>
       <li><b><code>fwd</code> relays each message whole</b>, with the priority its caller sent it at. It interprets none of them, so a driver's own commands pass too.</li>
       <li><b><code>srv</code> checks the path against the key's list</b>, then hands the message to the real driver with <code>MsgSend()</code>, at the caller's priority and as the key's user.</li>
       <li><b>The driver's reply goes back the same way</b> to the program that is waiting. The dashed lines are the reply.</li>
@@ -118,8 +119,40 @@ par=none bits=8 stopb=1 baud=57600 rows=0,0</pre>
   </div>
 </section>
 
+<section class="part" id="drivers">
+  <h2><span>03</span>A driver QNX 8.0 doesn't have, used from the other machine</h2>
+  <div>
+    <p>Two drivers on arm were written for this entry with QNX's driver kits. Neither knows of slashnet, and nothing in slashnet knows of them. Once a key lists a driver's device, brain has it under <code>/net/arm/dev</code>.</p>
+
+    <div class="console" id="fig-driver">
+      <div class="row"><code>temperature <span class="x">/net/arm</span>/dev/i2c0</code><small>arm's temperature sensor, read through arm's I2C driver</small></div>
+<pre>21.5 degrees
+21.5 degrees
+30.0 degrees  <span class="c">set to 30 on the host</span></pre>
+    </div>
+
+    <ul class="pair">
+      <li><b><code>i2c-piix4</code></b><strong>An I2C bus QNX 8.0 has no driver for.</strong> A PC's oldest I2C bus is the SMBus of Intel's PIIX4 chip. QNX 8.0 comes with the I2C driver kit and no driver made with it. This one is: the kit's library answers programs at <code>/dev/i2c0</code>, and the driver runs each transaction on the chip.</li>
+      <li><b><code>devc-sensor</code></b><strong>A second serial port.</strong> A 16550 serial driver written with QNX's Character I/O and UART driver kit. QNX's own <code>devc-ser8250</code> drives the same chip, so this one shows the kit used, not a chip QNX lacks. Its device is <code>/dev/sersensor1</code>.</li>
+    </ul>
+    <p class="quiet">Nothing here measures anything. The temperature sensor is the emulator's model of a TMP105, and its temperature is a number given to the emulator. That model needs a QEMU built with one more line of configuration. On a stock QEMU the demo writes and reads a memory chip on the same bus. The serial port's "sensor" is a stand-in that writes a numbered line a second. <code>temperature</code> is a small test program in this repository, and <code>isendrecv</code> below is QNX's own.</p>
+
+    <table class="devices tried">
+      <thead><tr><th>From brain, on arm's I2C bus</th><th>Result</th></tr></thead>
+      <tbody>
+        <tr><td><code>isendrecv</code>, QNX's own program, asks the sensor for two bytes</td><td><code>15h 80h</code>, which is 21.5 degrees. The device-control call crosses whole, and arm's driver answers it.</td></tr>
+        <tr><td>Write a byte to a memory chip on the bus and read it back</td><td>The byte written. This works on any QEMU.</td></tr>
+        <tr><td>Read from an address nothing answers at</td><td><q>Input/output error</q>, as on arm itself.</td></tr>
+        <tr><td>The same with a key that lists the bus as read-only</td><td><q>Permission denied</q> at the open. On an I2C bus, the call that reads a sensor is the call that could write to a chip.</td></tr>
+        <tr><td>The call that reads the temperature, timed with arm idle</td><td>The middle call takes 0.28 ms on arm itself and 0.9 to 1.0 ms from brain.</td></tr>
+      </tbody>
+    </table>
+    <p class="quiet">Tried on 15 November 2026, with the driver, the server and the forwarder each as an ordinary user under its own security policy type. On arm itself, nearly all of the 0.28 ms is the emulated chip's ports.</p>
+  </div>
+</section>
+
 <section class="part" id="priority">
-  <h2><span>03</span>An urgent call gets through, and a slow one waits its turn</h2>
+  <h2><span>04</span>An urgent call gets through, and a slow one waits its turn</h2>
   <div>
     <p>On one QNX machine, a driver works at the priority of the program that called it. slashnet keeps that true across the link: every request carries its caller's priority, and <code>srv</code> runs it at that priority, up to a limit arm sets.</p>
     <p>Starting the server high would also let an urgent call through. So arm's server was started three ways under one load: brain sends urgent calls at priority 30 and copies files at priority 5, while arm's two processors are busy with arm's own work for 8 seconds.</p>
@@ -163,7 +196,7 @@ par=none bits=8 stopb=1 baud=57600 rows=0,0</pre>
         <p><b>Both hold.</b> The urgent call gets through, and the copy waits its turn.</p>
       </li>
     </ol>
-    <p class="quiet">Each box lists what runs first on arm, from the top. The urgent calls are 5,000 small device-control calls on <code>/net/arm/dev/sersensor1</code>, one every 2 ms. Arm's own work is counted in processor-seconds, of the 16 its two processors have in 8 seconds. Alone, with nothing arriving from brain, it gets 15.8. Each case ran three times with arm's work at priority 15 and three times with it at 25, and each number here is the worst of its six runs.</p>
+    <p class="quiet">Each box lists what runs first on arm, from the top. The urgent calls are 5,000 small device-control calls on the serial port's driver, <code>/net/arm/dev/sersensor1</code>, one every 2 ms. Arm's own work is counted in processor-seconds, of the 16 its two processors have in 8 seconds. Alone, with nothing arriving from brain, it gets 15.8. Each case ran three times with arm's work at priority 15 and three times with it at 25, and each number here is the worst of its six runs.</p>
 
     <div class="scale long" id="fig-scale">
       <div class="tally"><b>3.94 ms</b><span>The slowest of one million urgent calls, with the priority carried. Ten minutes, the slow copy running throughout, and arm's own work starting and stopping 48 times.</span></div>
@@ -194,12 +227,12 @@ par=none bits=8 stopb=1 baud=57600 rows=0,0</pre>
         <tr><td>25</td><td>2.5 to 3.7 ms</td><td>15.2 to 15.3</td></tr>
       </tbody>
     </table>
-    <p class="quiet">Measured on 15 November 2026, with the driver, the server and the forwarder each as an ordinary user under its own security policy type, and the link encrypted. With arm idle the worst call was 2.5 ms, and the middle call takes 0.5 to 0.6 ms in every run. The server never runs a request above the priority it was started to wait at (<code>-c</code>), so a caller can't claim more than the owning machine allows. The two machines are emulated with hardware virtualisation on one cloud computer, so a worst case here is not a bound for real hardware.</p>
+    <p class="quiet">Measured on 15 November 2026, with the driver, the server and the forwarder each as an ordinary user under its own security policy type, and the link encrypted. With arm idle the worst call was 2.5 ms, and the middle call takes 0.5 to 0.6 ms in every run. The same test with the call that reads the temperature through <code>i2c-piix4</code>, arm's work at 15, three runs each: 8.0 s set low, 1.4 to 1.7 ms and 11.2 to 11.5 kept set high, 1.6 to 1.9 ms and 14.5 kept carried. The server never runs a request above the priority it was started to wait at (<code>-c</code>), so a caller can't claim more than the owning machine allows. The two machines are emulated with hardware virtualisation on one cloud computer, so a worst case here is not a bound for real hardware.</p>
   </div>
 </section>
 
 <section class="part" id="cost">
-  <h2><span>04</span>What a call across the link costs</h2>
+  <h2><span>05</span>What a call across the link costs</h2>
   <div>
     <p>A call that crosses to arm takes about 0.7 ms more than the same call made on arm itself. This is the plain cost, with arm idle and nothing else on the link.</p>
 
@@ -223,13 +256,13 @@ par=none bits=8 stopb=1 baud=57600 rows=0,0</pre>
         <tr><td>The slowest call</td><td>4.43 ms</td><td>1.78 to 1.89 ms</td></tr>
       </tbody>
     </table>
-    <p class="quiet">Device-control calls on the sensor's device at priority 30, on 15 November 2026, with each program under its own security policy type. None of the million calls from brain took 10 ms. The run on arm was made four times, and the run from brain once.</p>
+    <p class="quiet">Device-control calls on the serial port's driver at priority 30, on 15 November 2026, with each program under its own security policy type. None of the million calls from brain took 10 ms. The run on arm was made four times, and the run from brain once.</p>
     <p class="quiet">More than half of that 0.7 ms is not the link. A processor with nothing to do sleeps, and with both machines idle each call first wakes one on each. The same calls took 0.75 ms in the middle with both machines idle, 0.55 ms with arm's processors kept awake, and 0.29 ms with both machines' processors kept awake. That is why the long run's middle call under load, 0.56 ms, is shorter than the idle one: brain's copy keeps processors awake.</p>
   </div>
 </section>
 
 <section class="part" id="programs">
-  <h2><span>05</span>Every program in the image, tried</h2>
+  <h2><span>06</span>Every program in the image, tried</h2>
   <div>
     <p>One command tries each program a QNX 8.0 machine ships: once on a folder of files on its own machine, once on a copy on the other machine, under <code>/net</code>. A program works when both runs print the same and end with the same status.</p>
 <!-- table:start (docs/update-table writes this part from the README's table) -->
@@ -456,7 +489,7 @@ par=none bits=8 stopb=1 baud=57600 rows=0,0</pre>
 </section>
 
 <section class="part" id="keys">
-  <h2><span>06</span>The machine that owns the devices decides</h2>
+  <h2><span>07</span>The machine that owns the devices decides</h2>
   <div>
     <p>Arm has a keys file. For each key it says the paths the key may open, read-only or read-write, and the one user those calls run as. What the other machine says about its caller is ignored, apart from the priority.</p>
     <div class="two">
@@ -482,7 +515,7 @@ key brain
 </section>
 
 <section class="part" id="link">
-  <h2><span>07</span>The link cut while three programs hold arm's files</h2>
+  <h2><span>08</span>The link cut while three programs hold arm's files</h2>
   <div>
     <p>The two machines are emulated, so no cable is pulled: the network link between them is cut for 8 seconds. On brain, one program reads a file on arm every half second, <code>cat</code> waits on arm's serial port, and one waits in <code>poll()</code>.</p>
     <ol class="timeline" id="fig-link">
@@ -496,7 +529,7 @@ key brain
 </section>
 
 <section class="part" id="nfs">
-  <h2><span>08</span>The same port through the network file system</h2>
+  <h2><span>09</span>The same port through the network file system</h2>
   <div>
     <p>QNX 8.0's own network file system carries files, not device commands. Arm's <code>/dev</code> was put on brain both ways, mounted with the network file system and under <code>/net/arm</code>, and the same things were tried through each.</p>
     <table class="versus">
@@ -514,9 +547,10 @@ key brain
 </section>
 
 <section class="part" id="gaps">
-  <h2><span>09</span>What it doesn't do</h2>
+  <h2><span>10</span>What it doesn't do</h2>
   <div>
     <ul class="gaps">
+      <li><code>i2c-piix4</code> does single SMBus transactions and no block transfers, and it asks the chip when a transaction is over, with no interrupt. It was tried on the emulator's PIIX4 only, never on a real one.</li>
       <li><code>mount</code> doesn't work on a disk under <code>/net</code>. A file system is mounted by the driver of the disk it is on.</li>
       <li>A mapped file can't be written through the mapping, and two machines don't share memory. So cameras and sound, which hand data over in shared memory, are out.</li>
       <li>Both machines must be the same processor type.</li>
@@ -530,7 +564,7 @@ key brain
 </section>
 
 <section class="part" id="run">
-  <h2><span>10</span>Run it: three commands</h2>
+  <h2><span>11</span>Run it: three commands</h2>
   <div>
     <p>On a Linux machine that has the QNX SDP 8.0 and QEMU. The third command builds the two programs and two QNX 8.0 disks, starts both machines with one virtual link between them, and leaves you at brain's prompt.</p>
 <pre class="cmd">git clone https://github.com/markmdev/slashnet &amp;&amp; cd slashnet

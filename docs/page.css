@@ -204,6 +204,17 @@ pre.cmd .c { color: var(--faint); }
 .versus th:nth-child(3) { color: var(--wire-deep); }
 .versus q, .three q { quotes: none; font-family: var(--mono); font-size: 0.93em; }
 
+.console pre .c { color: var(--faint); }
+.part .console { margin-top: 0; }
+.pair { display: grid; grid-template-columns: 1fr 1fr; gap: 0 32px; }
+.pair li { padding: 12px 0 0; border-top: 1.5px solid var(--ink); font-size: 14.5px; line-height: 1.45; color: var(--soft); }
+.pair li b { display: block; margin-bottom: 4px; font: 500 17px/1.2 var(--mono); color: var(--ink); }
+.pair li b code { font-size: inherit; }
+.pair li strong { color: var(--ink); }
+.devices.tried td:not(:first-child) { white-space: normal; }
+.devices.tried th:first-child { width: 42%; }
+.devices.tried q { quotes: none; font-family: var(--mono); font-size: 0.93em; }
+
 /* Against Qnet and the network file system: what is kept, dropped and added, then cell by cell */
 .kda { display: grid; grid-template-columns: 1fr 1fr 1fr; border: 2px solid var(--ink); border-radius: 6px; background: var(--sheet); overflow: hidden; }
 .kda li { padding: 14px 16px 16px; font-size: 14.5px; line-height: 1.42; color: var(--soft); }
@@ -266,7 +277,8 @@ footer { display: flex; flex-wrap: wrap; gap: 6px 28px; padding: 22px var(--gutt
   .scale .run, .scale.cost .run, .scale.long .run { grid-template-columns: 1fr; }
   .scale .across .bar i { width: calc(100% - 9.5em); }
   .scale .home .bar i { width: calc((100% - 9.5em) * 0.0405); }
-  .two, .gaps { grid-template-columns: 1fr; }
+  .two, .gaps, .pair { grid-template-columns: 1fr; }
+  .pair li + li { margin-top: 14px; }
   .timeline { grid-template-columns: 1fr; }
   .timeline li + li { border-left: 0; border-top: 2px solid var(--ink); }
   .hero .intro { grid-template-columns: 1fr; }
