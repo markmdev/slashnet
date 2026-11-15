@@ -14,7 +14,7 @@ source ~/qnx800/qnxsdp-env.sh          # wherever your SDP is
 demo/two-machines
 ```
 
-The third command builds the programs and two QNX 8.0 disks, starts both machines in QEMU with one virtual cable between them, and leaves you at the prompt of the first machine, `brain`. The first run takes a minute or two for the disks. The second machine, `arm`, has a sensor wired to it. Its devices and files are under `/net/arm`:
+The third command builds the programs and two QNX 8.0 disks, starts both machines in QEMU with one virtual link between them, and leaves you at the prompt of the first machine, `brain`. The first run takes a minute or two for the disks. The second machine, `arm`, has a sensor wired to it. Its devices and files are under `/net/arm`:
 
 ```
 # ls -l /net
@@ -40,7 +40,7 @@ calls: 30, with no answer: 0
 
 `cat`, `stty` and `ls` are the stock programs: nothing on brain knows the network is there. The sensor's driver on arm, `devc-sensor`, is written with QNX's driver kit and knows nothing of the network either: [more below](#the-sensors-driver-made-with-qnxs-driver-kit). Leave with ctrl-a x, which stops both machines.
 
-Take the cable away (`ifconfig vtnet0 down` on brain) and `ls -l /net` says so, without a wait:
+Cut the link (`ifconfig vtnet0 down` on brain) and `ls -l /net` says so, without a wait:
 
 ```
 # ls -l /net
@@ -57,7 +57,7 @@ calls: 36, with no answer: 0
 cat: /net/arm/data/shared/hello: No route to host
 ```
 
-Put it back and the next open works.
+Bring it back (`ifconfig vtnet0 up`) and the next open works.
 
 QNX 8.0's kernel doesn't start on the newest Intel processors as QEMU passes them through, so the demo asks QEMU for an older model. `CPU=host demo/two-machines` uses yours as it is.
 
@@ -253,13 +253,13 @@ Two QNX 8.0 machines in QEMU, brain (the user) and arm (the owner), both program
 | `echo x > /net/arm/dev/sersensor1` | Permission denied. |
 | The priority test above, with its 5,000 calls made on the sensor's device | Worst call, two runs each: 7.2 s and 7.2 s without a carried priority; 3.2 ms and 2.8 ms with `-c 40`. With arm idle the worst was 4.2 ms, and the middle call takes 0.6 to 0.7 ms. |
 
-**The cable pulled**, in the same setup: arm taken off the network for 8 seconds while three programs on brain hold its files open: one reading a file every half second (`tests/hold`), `cat` waiting on arm's serial port, one waiting in `poll()`.
+**The link cut**, in the same setup: the two machines are emulated, so no cable is pulled, and arm's network link is cut for 8 seconds while three programs on brain hold its files open: one reading a file every half second (`tests/hold`), `cat` waiting on arm's serial port, one waiting in `poll()`.
 
-| Seconds after the cable is pulled | On brain |
+| Seconds after the link is cut | On brain |
 |---|---|
 | About 3 | The forwarder logs that arm is lost. `cat` ends with "Potentially recoverable i/o error", `poll()` returns, and the read of the file already open fails with the same error. |
-| Until the cable is back | A new open fails after 3 seconds: "Connection timed out". |
-| 8, the cable back | The next new open works. The file opened before still returns the error, to the end of the run. |
+| Until the link is back | A new open fails after 3 seconds: "Connection timed out". |
+| 8, the link back | The next new open works. The file opened before still returns the error, to the end of the run. |
 
 arm logged that brain stopped answering in the same second as brain did, and closed the three files.
 
