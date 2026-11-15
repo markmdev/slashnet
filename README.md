@@ -312,14 +312,24 @@ brain# lat -P 30 -n 1000000 -i 0 -d -t /net/arm/dev/sersensor1
 | `stty < /net/arm/dev/sersensor1` | `Type: serial`, 9600 baud, 8 bits, no parity: the settings as `devc-sensor` holds them. |
 | `echo x > /net/arm/dev/sersensor1` | Permission denied. |
 
-**The plain delay**, on 15 November, in the same setup with arm idle: one million device-control calls on the sensor's device, one straight after another, at priority 30.
+**The plain delay**, on 15 November, in the same setup with arm idle and nothing else on the link: one million device-control calls on the sensor's device, one straight after another, at priority 30.
 
 | | Middle call | 99 in 100 within | Slowest |
 |---|---|---|---|
-| From brain, through `/net/arm/dev/sersensor1` | 0.82 ms | 1.16 ms | 3.79 ms |
-| On arm itself, on `/dev/sersensor1` | 0.03 ms | 0.07 to 0.09 ms | 1.76 to 1.85 ms |
+| From brain, through `/net/arm/dev/sersensor1` | 0.74 ms | 1.00 ms | 4.43 ms |
+| On arm itself, on `/dev/sersensor1` | 0.03 ms | 0.08 to 0.09 ms | 1.78 to 1.89 ms |
 
-So a call across the link costs about 0.8 ms more than the same call at home, on these emulated machines, and none of the million took 10 ms. The run on arm was made four times and the one from brain once.
+So a call across the link costs about 0.7 ms more than the same call at home, on these emulated machines, and none of the million took 10 ms. The run on arm was made four times and the one from brain once.
+
+More than half of that is not the link. A processor with nothing to do sleeps, and with both machines idle each call first wakes one on each. The same calls, 30,000 each time:
+
+| | Middle call |
+|---|---|
+| Both machines idle | 0.75 ms |
+| arm's processors kept awake by priority-1 work (`hog 40 1 2`) | 0.55 ms |
+| Both machines' processors kept awake | 0.29 ms |
+
+That is why the middle call of the long run under load, 0.56 ms, is shorter than the idle one: brain's copy keeps processors awake. How long a sleeping processor takes to wake is the emulator's and the host's here, and a real board's own on real hardware.
 
 **The link cut**, in the same setup: the two machines are emulated, so no cable is pulled, and arm's network link is cut for 8 seconds while three programs on brain hold its files open: one reading a file every half second (`tests/hold`), `cat` waiting on arm's serial port, one waiting in `poll()`.
 
