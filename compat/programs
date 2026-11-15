@@ -134,11 +134,14 @@ readlink      same readlink $D/link
 realpath      same realpath $D/sub/../link
 rm            same rm -r $D/sub $D/fruit && ls $D | sort
 rmdir         same rmdir $D/empty && ls $D | sort
+rootish_allowed not a start-up script of an image with a security policy
 route         none
 rtc           none
 scp           same scp -q $D/fruit $D/sub/copied && cat $D/sub/copied
 secpol        none
+secpollaunch  not starts other programs under a security policy
 secpolmonitor none
+secpolpush    not loads a security policy into the kernel
 sed           same sed -i 's/fig/FIG/' $D/fruit && cat $D/fruit
 seq           none
 setconf       none
@@ -157,6 +160,7 @@ sntp          none
 sockstat      none
 sort          same sort -n -o $D/numbers $D/numbers && cat $D/numbers
 split         same split -l 2 $D/fruit $D/part. && ls $D | sort && cat $D/part.ab
+splsh         not starts other programs under a security policy
 sqlite3       not can't start in this image: its library libsqlite3.so.1 isn't in it
 ssh           none
 ssh-keygen    same ssh-keygen -q -t ed25519 -N '' -f $D/key && ssh-keygen -l -f $D/key.pub | awk '{ print $1, $NF }'
@@ -183,7 +187,7 @@ top           not draws on a terminal
 touch         same touch -t 202512251200 $D/new && date -u -r $D/new +%Y%m%d%H%M
 toybox        same toybox cat $D/fruit
 tr            same tr a-z A-Z < $D/fruit
-tracelogger   same tracelogger -n 1 -f $D/trace.kev > /dev/null 2>&1; test -s $D/trace.kev && echo written
+tracelogger   same tracelogger -n 1 -f $D/trace.kev > /dev/null; test -s $D/trace.kev && echo written
 traceroute    none
 traceroute6   none
 true          none
