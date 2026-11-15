@@ -114,6 +114,7 @@ static struct flight *flights;
 static const struct key *key;   /* the one key this process serves */
 static void *setup;
 static int wait_prio;           /* 0: every call runs at this program's own priority */
+#define ANSWER_END 1024         /* bytes; see reply_frame() */
 
 /* The priority a frame's work runs at: its caller's, never above the one this server was told to carry. A frame that
    names none gets the lowest. */
@@ -644,12 +645,24 @@ static uint32_t reply_length(uint16_t type, long status, const void *reply, uint
     }
 }
 
+/*
+ * The end of an answer leaves at the priority this thread waits at. Once the forwarder holds a whole answer it may
+ * send its next request on this connection, and that request must not find the thread still at the last caller's
+ * priority, where the machine's own work could keep it from being read.
+ */
 static int reply_frame(struct link *s, const struct frame *in, int64_t status, uint32_t error, const void *data, uint32_t len)
 {
     struct frame out = { .kind = in->kind, .request = in->request, .status = status, .error = error,
                          .len = len, .token = in->token };
+    uint32_t early = len > ANSWER_END ? len - ANSWER_END : 0;
+
+    if (!early && wait_prio) pthread_setschedprio(pthread_self(), wait_prio);
     if (link_write(s, &out, sizeof out)) return -1;
-    return len ? link_write(s, data, len) : 0;
+    if (early) {
+        if (link_write(s, data, early)) return -1;
+        if (wait_prio) pthread_setschedprio(pthread_self(), wait_prio);
+    }
+    return len ? link_write(s, (const char *)data + early, len - early) : 0;
 }
 
 /* One raw message for an open file, answered by its driver, or here when it lists a folder. Returns -1 when the connection is gone. */
@@ -709,9 +722,8 @@ static void work(struct link *s, struct frame *joining)
 
         free(payload);
         payload = NULL;
-        if (wait_prio) pthread_setschedprio(pthread_self(), wait_prio);
         if (link_read(s, &f, sizeof f) || f.len > MAX_PAYLOAD) break;
-        /* From here on this thread works at the caller's priority, never above the one it waits at, and the driver it calls inherits it. */
+        /* From here until the end of its answer this thread works at the caller's priority, never above the one it waits at, and the driver it calls inherits it. */
         if (wait_prio) pthread_setschedprio(pthread_self(), carried(f.prio));
         if (f.len) {
             payload = malloc((size_t)f.len + 1);
