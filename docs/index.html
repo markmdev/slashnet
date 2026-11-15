@@ -6,7 +6,7 @@
 <title>slashnet: what was measured</title>
 <meta name="description" content="A stock program on one QNX 8.0 machine drives a device on another through /net. What was measured: carried priority, every program in the image, keys, a pulled cable.">
 <meta property="og:title" content="slashnet: another QNX 8.0 machine's devices as files">
-<meta property="og:description" content="Only the path changes. 95 of 97 stock programs work unchanged across, and an urgent call still answers in 3.0 ms while the other machine is busy.">
+<meta property="og:description" content="Only the path changes. 95 of 97 stock programs work unchanged across, and an urgent call still answers in 3.2 ms while the other machine is busy.">
 <meta property="og:image" content="img/share.png">
 <meta name="twitter:card" content="summary_large_image">
 <link rel="stylesheet" href="page.css">
@@ -41,7 +41,7 @@ par=none bits=8 stopb=1 baud=57600 rows=0,0</pre>
   </div>
 
   <div class="figures">
-    <div><b>3.0<small>ms</small></b><p>The worst urgent call while arm is busy, with the caller's priority carried across. Without it, one call waited 7.7 s.</p></div>
+    <div><b>3.2<small>ms</small></b><p>The worst urgent call while arm is busy, with the caller's priority carried across. Without it, one call waited 7.2 s.</p></div>
     <div><b>95<small>of 97</small></b><p>Programs in the QNX 8.0 image that work on a file or a device, and work unchanged on the other machine's.</p></div>
     <div><b>3<small>s</small></b><p>About 3 seconds from a pulled cable to a clean error in every waiting program. Nothing hangs, and nothing is reopened behind a program's back.</p></div>
   </div>
@@ -91,22 +91,22 @@ par=none bits=8 stopb=1 baud=57600 rows=0,0</pre>
     <div class="scale" id="fig-scale">
       <div class="run without">
         <span><b>Priority not carried</b>every call at the server's own</span>
-        <div class="bar"><i></i><strong>7.7 s<small>and 7.2 s</small></strong></div>
+        <div class="bar"><i></i><strong>7.2 s<small>in both runs</small></strong></div>
       </div>
       <div class="run with">
         <span><b>Priority carried</b><code>srv -c 40</code></span>
-        <div class="bar"><i></i><strong>3.0 ms<small>and 3.3 ms</small></strong></div>
+        <div class="bar"><i></i><strong>3.2 ms<small>and 2.8 ms</small></strong></div>
       </div>
-      <p>The worst of 5,000 calls, two runs each. Both bars are drawn to one scale.</p>
+      <p>The worst of 5,000 calls on the sensor's device. Each case ran twice, and the bar is the worse run. Both bars are drawn to one scale.</p>
     </div>
 
-    <p class="quiet">The test: 5,000 small device-control calls from brain at priority 30, one every 2 ms. At the same time a priority-5 program copies 20 MB files to arm through the same forwarder, and arm's two processors are busy for 8 seconds with work at priority 15.</p>
+    <p class="quiet">The test: 5,000 small device-control calls from brain at priority 30, one every 2 ms, on <code>/net/arm/dev/sersensor1</code>. At the same time a priority-5 program copies 20 MB files to arm through the same forwarder, and arm's two processors are busy for 8 seconds with work at priority 15.</p>
 
     <div class="why" id="fig-priority">
       <figure>
         <h3>Not carried</h3>
         <p>The call runs on arm at the server's own priority, 10. Arm's work at 15 goes first, so the call waits until that work ends.</p>
-        <svg viewBox="0 0 520 236" role="img" aria-label="Without carried priority the call waits at priority 10 for 7.7 seconds, until arm's own work at priority 15 ends.">
+        <svg viewBox="0 0 520 236" role="img" aria-label="Without carried priority the call waits at priority 10 for 7.2 seconds, until arm's own work at priority 15 ends.">
           <defs><pattern id="wait" width="7" height="7" patternUnits="userSpaceOnUse" patternTransform="rotate(-45)"><rect width="2" height="7" fill="#15140f"/></pattern></defs>
           <g font-size="14" fill="#57544a">
             <text x="0" y="44" class="mono" font-size="19" fill="#15140f">30</text><text x="34" y="43">the caller, on brain</text>
@@ -116,9 +116,9 @@ par=none bits=8 stopb=1 baud=57600 rows=0,0</pre>
           <g stroke="#d8d3c4" stroke-width="1.5"><line x1="168" y1="38" x2="518" y2="38" stroke-dasharray="3 5"/><line x1="168" y1="104" x2="518" y2="104"/><line x1="168" y1="170" x2="518" y2="170"/></g>
           <rect x="168" y="88" width="350" height="32" fill="#ebe6d8" stroke="#15140f" stroke-width="1.5"/>
           <text x="343" y="109" font-size="13.5" text-anchor="middle" fill="#15140f">both processors busy for 8 s</text>
-          <rect x="181" y="154" width="324" height="32" fill="url(#wait)" stroke="#15140f" stroke-width="1.5"/>
-          <rect x="505" y="150" width="5" height="40" fill="#15140f"/>
-          <text x="343" y="146" font-size="15" font-weight="700" text-anchor="middle" fill="#15140f">the call waits 7.7 s</text>
+          <rect x="181" y="154" width="315" height="32" fill="url(#wait)" stroke="#15140f" stroke-width="1.5"/>
+          <rect x="496" y="150" width="5" height="40" fill="#15140f"/>
+          <text x="343" y="146" font-size="15" font-weight="700" text-anchor="middle" fill="#15140f">the call waits 7.2 s</text>
           <g stroke="#15140f" stroke-width="1.5"><line x1="168" y1="206" x2="518" y2="206"/><line x1="168" y1="206" x2="168" y2="212"/><line x1="343" y1="206" x2="343" y2="212"/><line x1="518" y1="206" x2="518" y2="212"/></g>
           <g class="mono" font-size="12" fill="#57544a"><text x="168" y="228">0</text><text x="343" y="228" text-anchor="middle">4 s</text><text x="518" y="228" text-anchor="end">8 s</text></g>
         </svg>
@@ -126,7 +126,7 @@ par=none bits=8 stopb=1 baud=57600 rows=0,0</pre>
       <figure>
         <h3>Carried</h3>
         <p>The call runs on arm at its caller's priority, 30. It goes ahead of arm's work at 15, and the copy gives way.</p>
-        <svg viewBox="0 0 520 236" role="img" aria-label="With carried priority the call runs at priority 30 and is answered in 3.0 milliseconds, ahead of arm's own work at priority 15.">
+        <svg viewBox="0 0 520 236" role="img" aria-label="With carried priority the call runs at priority 30 and is answered in 3.2 milliseconds, ahead of arm's own work at priority 15.">
           <g font-size="14" fill="#57544a">
             <text x="0" y="44" class="mono" font-size="19" fill="#15140f">30</text><text x="34" y="43">the caller's, carried</text>
             <text x="0" y="110" class="mono" font-size="19" fill="#15140f">15</text><text x="34" y="109">arm's own work</text>
@@ -137,7 +137,7 @@ par=none bits=8 stopb=1 baud=57600 rows=0,0</pre>
           <text x="343" y="109" font-size="13.5" text-anchor="middle" fill="#15140f">both processors busy for 8 s</text>
           <rect x="179" y="18" width="5" height="40" fill="#c94f16"/>
           <path d="M181.500 62 V 84" stroke="#c94f16" stroke-width="2" stroke-dasharray="2 3"/>
-          <text x="194" y="33" font-size="15" font-weight="700" fill="#a03a08">answered in 3.0 ms</text>
+          <text x="194" y="33" font-size="15" font-weight="700" fill="#a03a08">answered in 3.2 ms</text>
           <text x="194" y="52" font-size="13" fill="#57544a">arm's work steps aside for it</text>
           <g stroke="#15140f" stroke-width="1.5"><line x1="168" y1="206" x2="518" y2="206"/><line x1="168" y1="206" x2="168" y2="212"/><line x1="343" y1="206" x2="343" y2="212"/><line x1="518" y1="206" x2="518" y2="212"/></g>
           <g class="mono" font-size="12" fill="#57544a"><text x="168" y="228">0</text><text x="343" y="228" text-anchor="middle">4 s</text><text x="518" y="228" text-anchor="end">8 s</text></g>
@@ -146,15 +146,15 @@ par=none bits=8 stopb=1 baud=57600 rows=0,0</pre>
     </div>
 
     <table class="devices">
-      <thead><tr><th>The same test on two of arm's devices</th><th><code>/dev/ser1</code><br>QNX's own serial driver</th><th><code>/dev/sersensor1</code><br>the kit-built driver</th></tr></thead>
+      <thead><tr><th>The same test on two of arm's devices</th><th><code>/dev/sersensor1</code><br>the kit-built driver</th><th><code>/dev/ser1</code><br>QNX's own serial driver</th></tr></thead>
       <tbody>
-        <tr><td>The worst call, priority not carried</td><td>7.7 s and 7.2 s</td><td>7.2 s and 7.2 s</td></tr>
-        <tr><td>The worst call, priority carried</td><td>3.0 ms and 3.3 ms</td><td>3.2 ms and 2.8 ms</td></tr>
-        <tr><td>The worst call with arm idle</td><td>1.4 ms</td><td>4.2 ms</td></tr>
-        <tr><td>The middle call</td><td>0.6 ms</td><td>0.6 to 0.7 ms</td></tr>
+        <tr><td>The worst call, priority not carried</td><td>7.2 s and 7.2 s</td><td>7.7 s and 7.2 s</td></tr>
+        <tr><td>The worst call, priority carried</td><td>3.2 ms and 2.8 ms</td><td>3.0 ms and 3.3 ms</td></tr>
+        <tr><td>The worst call with arm idle</td><td>4.2 ms</td><td>1.4 ms</td></tr>
+        <tr><td>The middle call</td><td>0.6 to 0.7 ms</td><td>0.6 ms</td></tr>
       </tbody>
     </table>
-    <p class="quiet">The bars above are the first column, measured on 14 November. The second column is from 15 November, with the driver, the server and the forwarder each as an ordinary user under its own security policy type. An open and its close take 1.5 ms. The link is encrypted in all of these. The server never runs a call above the priority it was started to wait at (<code>-c</code>), so a caller can't claim more than the owning machine allows.</p>
+    <p class="quiet">The bars above are the first column, measured on 15 November with the driver, the server and the forwarder each as an ordinary user under its own security policy type. The second column is from 14 November. An open and its close take 1.5 ms. The link is encrypted in all of these. The server never runs a call above the priority it was started to wait at (<code>-c</code>), so a caller can't claim more than the owning machine allows.</p>
   </div>
 </section>
 
