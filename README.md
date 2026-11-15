@@ -19,7 +19,10 @@ The third command builds the programs and two QNX 8.0 disks, starts both machine
 ```
 # ls -l /net
 drwxr-xr-x  2 root root 10 2026-11-15 10:00 arm
-# cat /net/arm/dev/sersensor1              arm's sensor: a line a second from a stand-in
+# isendrecv -n /net/arm/dev/i2c0 -a 0x50 0x10 0x2a      arm's I2C bus: write a byte to its memory-module chip
+# isendrecv -n /net/arm/dev/i2c0 -a 0x50 -l 1 0x10      and read it back
+Data recvd: 2ah
+# cat /net/arm/dev/sersensor1              arm's second serial port: a line a second from a stand-in
 reading 2 from arm's sensor
 reading 3 from arm's sensor
 # stty < /net/arm/dev/ser1                 arm's console port, answered by arm's own driver
@@ -28,9 +31,6 @@ Type:  serial
 par=none bits=8 stopb=1 baud=57600 rows=0,0
 # cat /net/arm/data/shared/hello
 This file is on arm's disk.
-# isendrecv -n /net/arm/dev/i2c0 -a 0x50 0x10 0x2a      arm's I2C bus: write a byte to its memory-module chip
-# isendrecv -n /net/arm/dev/i2c0 -a 0x50 -l 1 0x10      and read it back
-Data recvd: 2ah
 # slashnet status
 /net/arm is 10.77.7.2 port 7333, with the key demo
 reachable: yes
@@ -42,6 +42,36 @@ calls: 30, with no answer: 0
 ```
 
 `cat`, `stty`, `ls` and `isendrecv` are QNX's own programs: nothing on brain knows the network is there. Two drivers on arm are ours, written with QNX's driver kits, and know nothing of the network either: `i2c-piix4` for arm's I2C bus, which QNX 8.0 has no driver for, and `devc-sensor` for the serial port. [More below](#two-drivers-made-with-qnxs-driver-kits), with what each "sensor" really is. Leave with ctrl-a x, which stops both machines.
+
+### A pole that stands only while the priority is carried: one command
+
+```
+demo/pole
+```
+
+arm's second serial port is wired to a simulated machine: a cart on a track with a pole standing on it, which falls unless the cart keeps moving under it. It is drawn in your terminal. The machine is arithmetic on the host (`demo/pole-machine`, which needs python3), not hardware; the serial line, arm's driver for it, the link and brain are what they are everywhere else here. 100 times a second the machine writes where the cart and the pole are down the serial line, and reads how hard to push the cart.
+
+brain runs the controller, `balance /net/arm/dev/sersensor1`: an ordinary program at priority 30 that reads a line and writes a line, with nothing in it about a network. Beside it brain copies 20 MB files to arm at priority 5. Six seconds in, arm's two processors get 8 seconds of arm's own work at priority 15. This happens twice:
+
+1. **arm's server carries each caller's priority** (`srv -c 40`). The controller's calls run on arm at 30, above arm's work, and the copy's at 5, below it. The pole stands.
+2. **arm's server runs every call at its own priority, 10.** The controller's calls wait behind arm's work, the machine gets no commands, and the pole falls.
+
+```
+  7.8 s   lean  +40.0 degrees   cart -0.29 m   push   +0.0 N   FELL after 6.9 s
+last command 1777 ms ago  arm's processors are BUSY with arm's own work
+
+                                     O
+                                  / /
+                                 /
+                                /
+                             //
+                           /
+
+                        [===]
+=============================================================
+```
+
+At the end it prints arm's threads as `pidin` showed them while arm was busy, and leaves the machine's state 100 times a second for each round in `demo/run/pole-carried.csv` and `demo/run/pole-not-carried.csv`. [What it showed here](#tried-on-14-and-15-november-2026) is under "The pole".
 
 Cut the link (`ifconfig vtnet0 down` on brain) and `ls -l /net` says so, without a wait:
 
@@ -327,6 +357,17 @@ brain# lat -P 30 -n 5000 -t /net/arm/dev/sersensor1    5,000 calls at priority 3
 ```
 
 Set low, the urgent call waits out arm's whole busy period. Set high, it gets through, and so does brain's priority-5 copy, which takes a quarter of the processor time from arm's own work. Carried, the urgent call gets through and the copy waits its turn: arm's work gives up 0.5 to 0.7 of its 15.8 processor-seconds, and about 4,000 urgent calls are answered in those 8 seconds. With arm idle the worst call was 2.5 ms, and the middle call takes 0.5 to 0.6 ms in every run of every case. No run lost the link.
+
+**The pole** (`demo/pole`), on 15 November, on the demo's own two machines, which have no security policy. Three runs gave the same picture.
+
+| | arm carries the caller's priority | arm's server at its own priority, 10 |
+|---|---|---|
+| The pole | Stood for the 22 seconds of the round, arm's 8 busy seconds among them. | Fell 0.8 to 0.9 s after arm got busy. |
+| Commands from brain's controller | 100 or 101 in every second. The longest wait between two, in any second of any run: 12.0 ms, where 10 ms is the machine's own pace. | None while arm was busy. |
+| arm's threads while busy (`pidin`) | The server's thread for the controller at 30, or at 40 between two calls; arm's work at 15, running; the server's thread for the copy at 5, ready and waiting. | The server's threads at 10, ready and waiting; arm's work at 15, running. |
+| arm's own work got, of 16 processor-seconds | 14.4 | 15.6 |
+
+Two more fixed priorities sit on this path, as io-sock does on every path: the serial driver's own, 24 unless its options say otherwise, and the simulated machine's patience, 50 ms without a command before it stops pushing. arm's work at 24 or above would hold the serial driver back whatever the calls carry.
 
 **One long run under load**, with `-c 40`: one million of the same calls, one straight after another, for ten minutes. brain's priority-5 copy runs throughout, and arm's two processors are busy with arm's own work again and again: 8 seconds at priority 15, 4 seconds idle, 8 seconds at priority 25, 4 seconds idle, 48 busy periods in all.
 

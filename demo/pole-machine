@@ -1,0 +1,152 @@
+#!/usr/bin/env python3
+"""
+The simulated machine on arm's serial line: a cart on a track, with a pole standing on it that falls unless the
+cart keeps moving under it. Nothing here is hardware. It is arithmetic that keeps real time, behind a real serial
+line: it writes where the cart and the pole are 100 times a second, and reads how hard to push the cart.
+
+    pole-machine <to arm> <from arm> [--seconds N] [--log file] [--draw] [--busy from:for]
+
+<to arm> and <from arm> are the two ends of arm's serial port as QEMU gives them (a pair of pipes).
+
+What goes down the line, a line of text each way:
+
+    to arm      "x v a w"   the cart's place (mm) and speed (mm/s), the pole's lean (1/10,000 rad) and how fast
+                            it is leaning further (1/1,000 rad/s)
+    from arm    "f"         the push on the cart, in thousandths of a newton
+
+The pole is held upright until the first command comes. From then on, like a real motor drive, the machine stops
+pushing when no command has come for 50 ms. Every three seconds something taps the pole. The pole has fallen when
+it leans 40 degrees, or the cart reaches the end of its track.
+"""
+import argparse
+import math
+import os
+import sys
+import time
+
+CART_KG, POLE_KG = 1.0, 0.1
+HALF_POLE_M = 0.5
+GRAVITY = 9.81
+MOST_PUSH_N = 20.0
+TRACK_M = 2.0                   # from the middle to either end
+FALLEN_RAD = math.radians(40)
+STEP_S = 0.001
+REPORT_EVERY = 10               # steps: a line to arm 100 times a second
+COMMAND_LASTS_S = 0.05
+TAP_EVERY_S, TAP_RAD_S = 3.0, 0.25
+
+
+class Pole:
+    def __init__(self):
+        self.x = self.v = self.w = 0.0
+        self.a = 0.01
+
+    def step(self, push, dt):
+        """The cart-and-pole equations of Barto, Sutton and Anderson (1983), one small step."""
+        total = CART_KG + POLE_KG
+        sin, cos = math.sin(self.a), math.cos(self.a)
+        t = (push + POLE_KG * HALF_POLE_M * self.w * self.w * sin) / total
+        lean = (GRAVITY * sin - cos * t) / (HALF_POLE_M * (4.0 / 3.0 - POLE_KG * cos * cos / total))
+        along = t - POLE_KG * HALF_POLE_M * lean * cos / total
+        self.v += along * dt
+        self.x += self.v * dt
+        self.w += lean * dt
+        self.a += self.w * dt
+
+    def fallen(self):
+        return abs(self.a) > FALLEN_RAD or abs(self.x) > TRACK_M
+
+    def report(self):
+        return "%d %d %d %d\n" % (round(self.x * 1000), round(self.v * 1000), round(self.a * 10000), round(self.w * 1000))
+
+
+def picture(pole, seconds, push, quiet_ms, fell_at, busy):
+    """The track, the cart and the pole, as text 61 columns wide."""
+    width, height = 61, 9
+    rows = [[" "] * width for _ in range(height)]
+    cart = round(width // 2 + pole.x / TRACK_M * (width // 2 - 4))
+    for i in range(1, height):
+        col = cart + round(math.sin(pole.a) * i * 2.2)
+        row = height - 1 - round(math.cos(pole.a) * i)
+        if 0 <= col < width and 0 <= row < height:
+            rows[row][col] = "O" if i == height - 1 else "|" if abs(pole.a) < 0.12 else "/" if pole.a > 0 else "\\"
+    lines = ["".join(r) for r in rows]
+    lines.append(" " * max(cart - 2, 0) + "[===]")
+    lines.append("=" * width)
+    state = "FELL after %.1f s" % fell_at if fell_at is not None else "standing"
+    lines.append("%5.1f s   lean %+6.1f degrees   cart %+5.2f m   push %+6.1f N   %s" % (seconds, math.degrees(pole.a), pole.x, push, state))
+    lines.append("last command %-12s %s" % ("%d ms ago" % quiet_ms if quiet_ms is not None else "none yet", busy))
+    return lines
+
+
+def main():
+    args = argparse.ArgumentParser(description="The simulated machine on arm's serial line.")
+    args.add_argument("to_arm")
+    args.add_argument("from_arm")
+    args.add_argument("--seconds", type=float, default=0, help="stop after this long; 0 runs until the pole falls")
+    args.add_argument("--log", help="write time, cart, lean, push and the command's age here, a line for each report")
+    args.add_argument("--draw", action="store_true", help="draw the machine in this terminal")
+    args.add_argument("--busy", help="from:for, in seconds: when arm's processors are busy, for the picture's last line only")
+    args = args.parse_args()
+    busy_from, busy_for = [float(t) for t in args.busy.split(":")] if args.busy else (0, 0)
+
+    out = os.open(args.to_arm, os.O_WRONLY)
+    inp = os.open(args.from_arm, os.O_RDONLY | os.O_NONBLOCK)
+    log = open(args.log, "w") if args.log else None
+    if log:
+        log.write("seconds,cart_m,cart_m_per_s,lean_degrees,lean_degrees_per_s,push_n,command_age_ms\n")
+
+    pole, push, heard, pending, fell_at = Pole(), 0.0, None, b"", None
+    start = time.monotonic()
+    step = 0
+    if args.draw:
+        sys.stdout.write("\n" * 13)
+    while True:
+        now = step * STEP_S
+        try:
+            pending += os.read(inp, 4096)
+        except BlockingIOError:
+            pass
+        if b"\n" in pending:
+            *lines, pending = pending.split(b"\n")
+            try:
+                push = max(-MOST_PUSH_N, min(MOST_PUSH_N, int(lines[-1]) / 1000.0))
+                heard = now
+            except ValueError:
+                pass
+        if heard is None or now - heard > COMMAND_LASTS_S:
+            push = 0.0
+        if fell_at is None and heard is not None:
+            if step and step % round(TAP_EVERY_S / STEP_S) == 0:
+                pole.w += TAP_RAD_S if (step // round(TAP_EVERY_S / STEP_S)) % 2 else -TAP_RAD_S
+            pole.step(push, STEP_S)
+            if pole.fallen():
+                fell_at = now
+        if step % REPORT_EVERY == 0:
+            if fell_at is None:
+                try:
+                    os.write(out, pole.report().encode())
+                except BlockingIOError:
+                    pass
+            quiet = None if heard is None else round((now - heard) * 1000)
+            if log:
+                log.write("%.2f,%.4f,%.4f,%.3f,%.2f,%.3f,%s\n" % (now, pole.x, pole.v, math.degrees(pole.a), math.degrees(pole.w), push, "" if quiet is None else quiet))
+            if args.draw and step % 50 == 0:
+                busy = "" if not busy_for else "arm's own work starts in %.0f s" % (busy_from - now + 1) if now < busy_from \
+                    else "arm's processors are BUSY with arm's own work" if now < busy_from + busy_for else "arm's own work is done"
+                sys.stdout.write("\033[13A" + "".join("\033[K" + line + "\n" for line in picture(pole, now, push, quiet, fell_at, busy)))
+                sys.stdout.flush()
+        if (args.seconds and now >= args.seconds) or (fell_at is not None and now > fell_at + 1.0):
+            break
+        step += 1
+        wait = start + step * STEP_S - time.monotonic()
+        if wait > 0:
+            time.sleep(wait)
+    if log:
+        log.close()
+    print("the pole fell after %.1f s" % fell_at if fell_at is not None else "the pole stood for %.0f s" % now)
+    return 1 if fell_at is not None else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

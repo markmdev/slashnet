@@ -3,7 +3,7 @@ ARCH ?= x86_64
 CC = qcc -Vgcc_nto$(ARCH)
 CFLAGS = -O2 -Wall -Wextra
 OUT = build/$(ARCH)
-TESTS = serial_devctl wait_data lat hog name_srv name_cli hold many timeout temperature
+TESTS = serial_devctl wait_data lat hog name_srv name_cli hold many timeout temperature balance
 
 all: $(OUT)/fwd $(OUT)/srv $(OUT)/devc-sensor $(OUT)/i2c-piix4 $(TESTS:%=$(OUT)/tests/%)
 
