@@ -201,12 +201,12 @@ par=none bits=8 stopb=1 baud=57600 rows=0,0</pre>
 <section class="part" id="cost">
   <h2><span>04</span>What a call across the link costs</h2>
   <div>
-    <p>A call that crosses to arm takes about 0.8 ms more than the same call made on arm itself. This is the plain cost, with arm idle and nothing else on the link.</p>
+    <p>A call that crosses to arm takes about 0.7 ms more than the same call made on arm itself. This is the plain cost, with arm idle and nothing else on the link.</p>
 
     <div class="scale cost" id="fig-cost">
       <div class="run across">
         <span><b>From brain</b><code>/net/arm/dev/sersensor1</code></span>
-        <div class="bar"><i></i><strong>0.82 ms</strong></div>
+        <div class="bar"><i></i><strong>0.74 ms</strong></div>
       </div>
       <div class="run home">
         <span><b>On arm itself</b><code>/dev/sersensor1</code></span>
@@ -218,12 +218,13 @@ par=none bits=8 stopb=1 baud=57600 rows=0,0</pre>
     <table class="devices">
       <thead><tr><th>One million calls, one straight after another</th><th>From brain</th><th>On arm itself</th></tr></thead>
       <tbody>
-        <tr><td>The middle call</td><td>0.82 ms</td><td>0.03 ms</td></tr>
-        <tr><td>99 calls in 100 within</td><td>1.16 ms</td><td>0.07 to 0.09 ms</td></tr>
-        <tr><td>The slowest call</td><td>3.79 ms</td><td>1.76 to 1.85 ms</td></tr>
+        <tr><td>The middle call</td><td>0.74 ms</td><td>0.03 ms</td></tr>
+        <tr><td>99 calls in 100 within</td><td>1.00 ms</td><td>0.08 to 0.09 ms</td></tr>
+        <tr><td>The slowest call</td><td>4.43 ms</td><td>1.78 to 1.89 ms</td></tr>
       </tbody>
     </table>
     <p class="quiet">Device-control calls on the sensor's device at priority 30, on 15 November 2026, with each program under its own security policy type. None of the million calls from brain took 10 ms. The run on arm was made four times, and the run from brain once.</p>
+    <p class="quiet">More than half of that 0.7 ms is not the link. A processor with nothing to do sleeps, and with both machines idle each call first wakes one on each. The same calls took 0.75 ms in the middle with both machines idle, 0.55 ms with arm's processors kept awake, and 0.29 ms with both machines' processors kept awake. That is why the long run's middle call under load, 0.56 ms, is shorter than the idle one: brain's copy keeps processors awake.</p>
   </div>
 </section>
 
