@@ -96,6 +96,12 @@ def main():
     if log:
         log.write("seconds,cart_m,cart_m_per_s,lean_degrees,lean_degrees_per_s,push_n,command_age_ms\n")
 
+    # What an earlier controller left on the line is not for this run.
+    try:
+        while os.read(inp, 4096):
+            pass
+    except BlockingIOError:
+        pass
     pole, push, heard, pending, fell_at = Pole(), 0.0, None, b"", None
     start = time.monotonic()
     step = 0
