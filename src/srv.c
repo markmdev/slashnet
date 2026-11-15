@@ -115,6 +115,13 @@ static const struct key *key;   /* the one key this process serves */
 static void *setup;
 static int wait_prio;           /* 0: every call runs at this program's own priority */
 
+/* The priority a frame's work runs at: its caller's, never above the one this server was told to carry. A frame that
+   names none gets the lowest. */
+static int carried(uint32_t prio)
+{
+    return prio < 1 ? 1 : prio > (uint32_t)wait_prio ? wait_prio : (int)prio;
+}
+
 /* What the status file shows for one key. Shared between the key's process, which counts, and the first process, which shows it. */
 struct tally {
     _Atomic unsigned machines, connections, files;
@@ -676,8 +683,8 @@ static int do_msg(struct link *s, struct session *n, struct handle *h, struct fr
     }
     tally->calls++;
     if (err == EACCES) tally->refused++;
-    say(SLOG2_DEBUG1, "%s: msg type %#x len %u cap %u prio %u -> %ld%s%s", key->name, type, f->len, cap, f->prio, status,
-        err ? " " : "", err ? strerror(err) : "");
+    if (err) say(SLOG2_DEBUG1, "%s: msg type %#x len %u cap %u, caller's priority %u: %s", key->name, type, f->len, cap, f->prio, strerror(err));
+    else say(SLOG2_DEBUG1, "%s: msg type %#x len %u cap %u, caller's priority %u: returned %ld", key->name, type, f->len, cap, f->prio, status);
     err = err ? reply_frame(s, f, 0, (uint32_t)err, NULL, 0) : reply_frame(s, f, status, 0, reply, reply_len);
     free(reply);
     return err;
@@ -705,7 +712,7 @@ static void work(struct link *s, struct frame *joining)
         if (wait_prio) pthread_setschedprio(pthread_self(), wait_prio);
         if (link_read(s, &f, sizeof f) || f.len > MAX_PAYLOAD) break;
         /* From here on this thread works at the caller's priority, never above the one it waits at, and the driver it calls inherits it. */
-        if (wait_prio && f.prio) pthread_setschedprio(pthread_self(), (int)f.prio < wait_prio ? (int)f.prio : wait_prio);
+        if (wait_prio) pthread_setschedprio(pthread_self(), carried(f.prio));
         if (f.len) {
             payload = malloc((size_t)f.len + 1);
             if (!payload || link_read(s, payload, f.len)) break;
@@ -808,13 +815,16 @@ static void *serve(void *arg)
     struct link *s;
 
     inet_ntop(AF_INET, &c->from.sin_addr, from, sizeof from);
-    /* Someone who connects and proves no key doesn't hold a thread here for long. */
+    /* Until the key is proven this thread works at the server's own priority, so whoever connects without one gets no
+       more than that, and doesn't hold a thread here for long. */
     s = link_open(setup, c->sock, 1, HANDSHAKE_SECONDS);
-    free(c);
     if (!s) {
         say(SLOG2_WARNING, "%s: turned away %s: it doesn't hold this key", key->name, from);
+        close(c->sock);
+        free(c);
         return NULL;
     }
+    free(c);
     if (wait_prio) pthread_setschedprio(pthread_self(), wait_prio);
     if (!link_read(s, &f, sizeof f) && !f.len) {
         if (f.kind == F_HELLO) hold_session(s, &f, from);
@@ -839,15 +849,22 @@ static int serve_key(const struct key *k, int detail)
 {
     struct sockaddr_in addr = { .sin_family = AF_INET, .sin_port = htons((uint16_t)k->port), .sin_addr.s_addr = htonl(INADDR_ANY) };
     struct sigaction sa = { .sa_handler = on_cancel };
-    int one = 1, failing = 0, ls;
+    struct sched_param own;
+    int one = 1, failing = 0, ls, policy, err;
 
     key = k;
     log_start("srv", detail);
     if (become(k)) { say(SLOG2_ERROR, "%s: can't become user %s: %s", k->name, k->user, strerror(errno)); return 1; }
     if (!(setup = link_setup(k, 1))) { say(SLOG2_ERROR, "%s: can't set up TLS", k->name); return 1; }
     umask(0);   /* a new file's permissions are the ones the remote program asked for, its own mask already taken off */
-    /* Threads wait for work at the carry priority, so a low-priority caller's last message never delays noticing a high-priority one. */
-    if (wait_prio && pthread_setschedprio(pthread_self(), wait_prio)) { say(SLOG2_ERROR, "%s: can't wait at priority %d: %s", k->name, wait_prio, strerror(errno)); return 1; }
+    /* A proven connection's thread waits for work at the carry priority, so a low-priority caller's last message never
+       delays noticing a high-priority one. Tried now, so a server that may not go that high says so when it starts. This
+       thread, which takes new connections, stays at the server's own priority. */
+    pthread_getschedparam(pthread_self(), &policy, &own);
+    if (wait_prio && ((err = pthread_setschedprio(pthread_self(), wait_prio)) || (err = pthread_setschedprio(pthread_self(), own.sched_priority)))) {
+        say(SLOG2_ERROR, "%s: can't wait at priority %d: %s", k->name, wait_prio, strerror(err));
+        return 1;
+    }
 
     sigaction(SIGUSR1, &sa, NULL);   /* no SA_RESTART: a cancelled MsgSend must come back with EINTR */
     signal(SIGPIPE, SIG_IGN);
