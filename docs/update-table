@@ -15,7 +15,6 @@ if not rows:
 KIND = {"works": "works", "doesn't work": "no", "nothing to try": "none", "not tried": "not"}
 by = {k: [(p, why) for p, r, why in rows if KIND[r] == k] for k in KIND.values()}
 works, no, none, untried = (len(by[k]) for k in ("works", "no", "none", "not"))
-uses = works + no
 
 def cells(kind):
     return "".join(f'<i data-r="{kind}" title="{html.escape(p)}"></i>' for p, _ in by[kind])
@@ -26,7 +25,6 @@ table = "\n".join(
     f"<tr><td>{html.escape(p)}</td><td>{html.escape(r)}</td><td>{html.escape(why)}</td></tr>" for p, r, why in rows
 )
 part = f"""
-    <div class="tally"><b>{works} of {uses}</b><span>programs that work on a file or a device work unchanged on the other machine's.</span></div>
     <div class="grid" id="fig-programs" role="img" aria-label="{len(rows)} programs, one square each: {works} work unchanged, {no} don't, {none} take no file or device, {untried} were not tried.">{cells("works")}{cells("no")}{cells("none")}{cells("not")}</div>
     <ul class="key">
       <li><span class="grid"><i data-r="works"></i></span><b>{works}</b> work unchanged across</li>
