@@ -61,10 +61,11 @@ machine() {  # machine <name> <network end> <serial ports...>
     local m=$1 net=$2 mac=01
     [ "$m" = b ] && mac=02
     shift 2
-    (cd "$run/$m" && exec qemu-system-x86_64 -smp 2 $cpu -m 1G -nographic -kernel output/ifs.bin \
+    # QEMU takes this shell's place, so the process started here is QEMU itself and stopping it stops the machine.
+    cd "$run/$m" && exec qemu-system-x86_64 -smp 2 $cpu -m 1G -nographic -kernel output/ifs.bin \
         -drive file=output/disk-qemu.vmdk,if=ide,id=drv0 \
         -netdev "socket,id=net0,$net" -device virtio-net-pci,netdev=net0,mac=52:54:00:77:07:$mac \
-        -object rng-random,filename=/dev/urandom,id=rng0 -device virtio-rng-pci,rng=rng0 "$@")
+        -object rng-random,filename=/dev/urandom,id=rng0 -device virtio-rng-pci,rng=rng0 "$@"
 }
 
 # b runs in the background. Its console goes to a file, and its second serial port gets a line a second from here,
@@ -93,4 +94,4 @@ Leave with ctrl-a x.
 
 EOF
 sleep 2
-machine a connect=127.0.0.1:7707 -serial mon:stdio
+(machine a connect=127.0.0.1:7707 -serial mon:stdio)

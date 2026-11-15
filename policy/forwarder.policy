@@ -14,9 +14,10 @@ type slashnet_fwd_t;
 type slashnet_fwd_t__run;
 derive_type slashnet_fwd_t run slashnet_fwd_t__run;
 
-# One path for each machine this one forwards to.
+# Two paths for each machine this one forwards to: its place under /net, and its status file.
 allow_attach slashnet_fwd_t {
     /net/b
+    /dev/slashnet/b
 };
 
 allow slashnet_fwd_t self:ability {
@@ -38,3 +39,13 @@ allow slashnet_fwd_t__run self:ability {
 
 # Which programs on this machine may use the other machine's devices is yours to decide: one rule for the type of each.
 # allow robot_control_t slashnet_fwd_t:channel connect;
+
+# Whatever starts the forwarder needs a rule of its own: it may switch a new process to the forwarder's type and start
+# it as the forwarder's user (1001 here). gain_priv lists what the forwarder's type holds beyond the starter's; the
+# policy compiler names any that is missing. This is what a root shell's type needed in an image made by mkqnximage:
+# allow user_root_t self:ability {
+#     settypeid:slashnet_fwd_t
+#     spawn_setuid:1001
+#     spawn_setgid:1001
+#     gain_priv:pathspace,public_channel,channel_connect,settypeid
+# };

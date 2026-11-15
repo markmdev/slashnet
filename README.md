@@ -4,11 +4,82 @@ Another QNX 8.0 machine's devices and files under `/net/<name>`, for programs th
 
 A working name. Started from an empty repository on 14 November 2026 for the QNX hackathon.
 
+## Try it: three commands
+
+On a Linux machine that has the QNX SDP 8.0 and QEMU:
+
 ```
-arm$   srv                                          # the machine that owns the devices
-brain$ fwd -n arm -a 10.0.0.2 -k /etc/slashnet/arm.key
-brain$ stty < /net/arm/dev/ser1                     # a stock program, the other machine's serial port
+git clone https://github.com/markmdev/slashnet && cd slashnet
+source ~/qnx800/qnxsdp-env.sh          # wherever your SDP is
+demo/two-machines
 ```
+
+The third command builds the two programs and two QNX 8.0 disks, starts both machines in QEMU with one virtual cable between them, and leaves you at the prompt of machine a. The first run takes a minute or two for the disks. Machine b's devices and files are under `/net/b`:
+
+```
+# ls -l /net
+drwxr-xr-x  2 root root 10 2026-11-15 10:00 b
+# cat /net/b/dev/ser2                      b's second serial port: a line a second from a stand-in sensor
+reading 2 from b's sensor
+reading 3 from b's sensor
+# stty < /net/b/dev/ser1                   b's console port, answered by b's own driver
+Name:  /dev/ser1
+Type:  serial
+par=none bits=8 stopb=1 baud=57600 rows=0,0
+# cat /net/b/data/shared/hello
+This file is on b's disk.
+# slashnet status
+/net/b is 10.77.7.2 port 7333, with the key demo
+reachable: yes
+last answered: 2026-11-15 10:00:30
+sessions so far: 1
+connections: 3, 2 of them idle
+open files: 0
+calls: 30, with no answer: 0
+```
+
+`cat`, `stty` and `ls` are the stock programs: nothing on a knows the network is there. Leave with ctrl-a x, which stops both machines.
+
+Take the cable away (`ifconfig vtnet0 down` on a) and `ls -l /net` says so, without a wait:
+
+```
+# ls -l /net
+d---------  1 qnxuser qnxuser 0 2026-11-15 10:00 b        nobody may enter; the date is when b last answered
+# slashnet status
+/net/b is 10.77.7.2 port 7333, with the key demo
+reachable: no: No route to host
+# cat /net/b/data/shared/hello
+cat: /net/b/data/shared/hello: No route to host
+```
+
+Put it back and the next open works.
+
+QNX 8.0's kernel doesn't start on the newest Intel processors as QEMU passes them through, so the demo asks QEMU for an older model. `CPU=host demo/two-machines` uses yours as it is.
+
+## On your own machines
+
+1. **Build it.** With the SDP's environment set, `make` (or `make ARCH=aarch64le`). The two programs are `build/<arch>/fwd` and `build/<arch>/srv`.
+2. **Put it in the image.** Copy `fwd`, `srv` and the `slashnet` command into each machine's `bin`, and add one line to its start-up: `slashnet start`. For an image made by mkqnximage that is three lines in `local/snippets/system_files.custom` and one in `post_start.custom`; `demo/two-machines` shows them.
+3. **Make a key,** on the machine that owns the devices. This one lets the machine that holds it open one serial port and read one folder, as the user `robot`:
+
+   ```
+   slashnet key brain 7333 robot rw /dev/ser1 ro /data/shared
+   ```
+
+   It writes the key to `/etc/slashnet/brain.key` and adds it to `/etc/slashnet/keys`. Copy `brain.key` to the other machine.
+4. **Write the settings file,** `/etc/slashnet.conf`, on each machine, then run `slashnet start`:
+
+   ```
+   # on arm, which owns the devices
+   serve /etc/slashnet/keys 40                             the keys, and the highest priority a call may carry
+   user slashnet                                           neither program runs as root
+
+   # on brain, which uses them
+   machine arm 10.0.0.2 7333 /etc/slashnet/brain.key       arm's devices and files appear at /net/arm
+   user slashnet
+   ```
+
+`slashnet status` on either machine shows every machine it reaches and every key it serves: connections, open files, calls, calls refused. The same text is in the files under `/dev/slashnet/`.
 
 Two small programs and no kernel or network-stack changes:
 
@@ -68,26 +139,20 @@ key brain
 - **The user.** Every call for a key runs as that key's user, so the machine's own file permissions apply on top of the list: a root-only file inside a listed folder stays closed to a key whose user is not root. Nothing the other machine says about who is calling is used. The one thing it does say is the caller's priority, and the server never runs a call above the priority it was started to wait at (`-c`).
 - **One process for each key.** The server starts a process for each key. It becomes the key's user, gives up the right to become anyone else, and from then on holds only that key's secret. If one key's process ends, the others go on serving theirs.
 
-### Make a key
+### A key by hand
 
-On the machine that owns the devices:
-
-```
-srv -K brain
-```
-
-prints a new key:
+`slashnet key` runs `srv -K <name>`, which prints a new key:
 
 ```
 key brain
   secret 4b1f…
 ```
 
-Put those two lines in `/etc/slashnet/keys` and add the key's `port`, `user` and `allow` lines under them. Save the same two lines alone in a file on the machine that will use the key, and give that file to `fwd -k`. Both files should be readable only by the user the program runs as (`chmod 600`). To take a key away, delete its lines and start the server again.
+Those two lines go in `/etc/slashnet/keys` with the key's `port`, `user` and `allow` lines under them, and alone in a file on the machine that uses the key. Both files should be readable only by the user the programs run as.
 
 ## Running without root
 
-Neither program needs root.
+Neither program needs root. `slashnet start` starts both as the settings file's `user`, in whichever of these two ways the machine calls for; the lines below are what it runs.
 
 **Under a QNX security policy.** `policy/forwarder.policy` and `policy/server.policy` are the rules for the two programs, to add to each machine's policy:
 
@@ -95,6 +160,8 @@ Neither program needs root.
 on -T slashnet_fwd_t -u slashnet fwd -n arm -a 10.0.0.2 -k /etc/slashnet/arm.key
 on -T slashnet_srv_t -u slashnet srv -c 40
 ```
+
+Each file ends with the rule that whatever runs `slashnet start` needs, to start a program with that type.
 
 - The forwarder may take the places under `/net` that the policy lists. Once it has them it switches itself to a second type that may only talk to the network stack. Which programs may use `/net/<name>` at all is one policy rule for each of their types.
 - The server may become the users the policy lists and no others. Each key's process, once it is the key's user, switches itself to a second type that can't change user again and may reach only the drivers and services the policy lists. So the policy says which drivers a key can reach at all, and the keys file says which paths.
@@ -112,22 +179,15 @@ where 1000 stands for the user and group numbers of the keys' users.
 
 Started with `-c <priority>`, the server's threads wait for work at that priority, and each call runs at the priority its caller sent it at, as a local message would. Without it every call runs at the server's own priority.
 
-## Build
-
-With the QNX SDP 8.0 environment set (`source qnxsdp-env.sh`):
-
-```
-make                  # x86_64
-make ARCH=aarch64le
-```
-
-The programs are in `build/<arch>/`, and small test programs in `build/<arch>/tests/`.
+## The two programs
 
 ```
 srv [-f keys-file] [-c priority] [-v]
 srv -K name
 fwd -n name -a address -k key-file [-p port] [-t seconds]
 ```
+
+`make` also builds the small test programs, in `build/<arch>/tests/`.
 
 ## Tried on 14 November 2026
 
@@ -153,6 +213,7 @@ Two QNX 8.0 machines in QEMU, a (the user) and b (the owner), both programs runn
 | The same paths with a key b doesn't know | Permission denied for all. b logs the address it turned away. |
 | A third machine: TLS with a made-up key, TLS with no key, a request with no TLS | Handshake refused; handshake refused; connection closed with nothing sent back. |
 | The policy: a place under `/net` it doesn't list; a key whose user it doesn't list | `resmgr_attach: Permission denied`; `can't become user user2: Operation not permitted`. |
+| `slashnet start` from the settings file and `slashnet status`, on both machines (15 November) | Both programs start with their types. a: `reachable: yes`, 13 calls, none without an answer. b: one machine connected, none refused. |
 | 32 processes, 50 files of 30,000 bytes each; 100 processes, 20 files of 4,000 bytes each (`tests/many`) | Every byte read back as written. |
 | One `write()` of 20 MB | Arrives whole, in pieces of 8 MB. |
 
