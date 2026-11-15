@@ -1,6 +1,6 @@
 /*
- * The keys file. On machine b it says, for each key, the port it is served on, the one user its calls run as,
- * and the paths it may open:
+ * The keys file. On the machine that owns the devices it says, for each key, the port it is served on, the one user
+ * its calls run as, and the paths it may open:
  *
  *     key brain
  *       secret 5f0c...            64 hex digits
@@ -9,7 +9,7 @@
  *       allow rw /dev/ser1
  *       allow ro /dev/qpp
  *
- * On machine a, a key file is the first two lines of that.
+ * On a machine that uses the key, a key file is the first two lines of that.
  */
 #include <ctype.h>
 #include <fcntl.h>

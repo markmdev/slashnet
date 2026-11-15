@@ -14,22 +14,22 @@ source ~/qnx800/qnxsdp-env.sh          # wherever your SDP is
 demo/two-machines
 ```
 
-The third command builds the two programs and two QNX 8.0 disks, starts both machines in QEMU with one virtual cable between them, and leaves you at the prompt of machine a. The first run takes a minute or two for the disks. Machine b's devices and files are under `/net/b`:
+The third command builds the programs and two QNX 8.0 disks, starts both machines in QEMU with one virtual cable between them, and leaves you at the prompt of the first machine, `brain`. The first run takes a minute or two for the disks. The second machine, `arm`, has a sensor wired to it. Its devices and files are under `/net/arm`:
 
 ```
 # ls -l /net
-drwxr-xr-x  2 root root 10 2026-11-15 10:00 b
-# cat /net/b/dev/ser2                      b's second serial port: a line a second from a stand-in sensor
-reading 2 from b's sensor
-reading 3 from b's sensor
-# stty < /net/b/dev/ser1                   b's console port, answered by b's own driver
+drwxr-xr-x  2 root root 10 2026-11-15 10:00 arm
+# cat /net/arm/dev/sersensor1              arm's sensor: a line a second from a stand-in
+reading 2 from arm's sensor
+reading 3 from arm's sensor
+# stty < /net/arm/dev/ser1                 arm's console port, answered by arm's own driver
 Name:  /dev/ser1
 Type:  serial
 par=none bits=8 stopb=1 baud=57600 rows=0,0
-# cat /net/b/data/shared/hello
-This file is on b's disk.
+# cat /net/arm/data/shared/hello
+This file is on arm's disk.
 # slashnet status
-/net/b is 10.77.7.2 port 7333, with the key demo
+/net/arm is 10.77.7.2 port 7333, with the key demo
 reachable: yes
 last answered: 2026-11-15 10:00:30
 sessions so far: 1
@@ -38,23 +38,23 @@ open files: 0
 calls: 30, with no answer: 0
 ```
 
-`cat`, `stty` and `ls` are the stock programs: nothing on a knows the network is there. Leave with ctrl-a x, which stops both machines.
+`cat`, `stty` and `ls` are the stock programs: nothing on brain knows the network is there. The sensor's driver on arm, `devc-sensor`, is written with QNX's driver kit and knows nothing of the network either: [more below](#the-sensors-driver-made-with-qnxs-driver-kit). Leave with ctrl-a x, which stops both machines.
 
-Take the cable away (`ifconfig vtnet0 down` on a) and `ls -l /net` says so, without a wait:
+Take the cable away (`ifconfig vtnet0 down` on brain) and `ls -l /net` says so, without a wait:
 
 ```
 # ls -l /net
-d---------  1 qnxuser qnxuser 0 2026-11-15 10:00 b        nobody may enter; the date is when b last answered
+d---------  1 qnxuser qnxuser 0 2026-11-15 10:00 arm      nobody may enter; the date is when arm last answered
 # slashnet status
-/net/b is 10.77.7.2 port 7333, with the key demo
+/net/arm is 10.77.7.2 port 7333, with the key demo
 reachable: no: No route to host
 last answered: 2026-11-15 10:00:41
 sessions so far: 1
 connections: 0, 0 of them idle
 open files: 0
 calls: 36, with no answer: 0
-# cat /net/b/data/shared/hello
-cat: /net/b/data/shared/hello: No route to host
+# cat /net/arm/data/shared/hello
+cat: /net/arm/data/shared/hello: No route to host
 ```
 
 Put it back and the next open works.
@@ -162,7 +162,7 @@ Neither program needs root. `slashnet start` starts both as the settings file's 
 **Under a QNX security policy.** `policy/forwarder.policy` and `policy/server.policy` are the rules for the two programs, to add to each machine's policy:
 
 ```
-on -T slashnet_fwd_t -u slashnet fwd -n arm -a 10.0.0.2 -k /etc/slashnet/arm.key
+on -T slashnet_fwd_t -u slashnet fwd -n arm -a 10.0.0.2 -k /etc/slashnet/brain.key
 on -T slashnet_srv_t -u slashnet srv -c 40
 ```
 
@@ -174,7 +174,7 @@ Each file ends with the rule that whatever runs `slashnet start` needs, to start
 **With no security policy**, give each program the one ability it needs at start; it denies and locks it for itself once it is running:
 
 ```
-on -u slashnet -A nonroot,allow,pathspace fwd -n arm -a 10.0.0.2 -k /etc/slashnet/arm.key
+on -u slashnet -A nonroot,allow,pathspace fwd -n arm -a 10.0.0.2 -k /etc/slashnet/brain.key
 on -u slashnet -A nonroot,allow,setuid:1000 -A nonroot,allow,setgid:1000 srv -c 40
 ```
 
@@ -183,6 +183,25 @@ where 1000 stands for the user and group numbers of the keys' users.
 ## Carried priority
 
 Started with `-c <priority>`, the server's threads wait for work at that priority, and each call runs at the priority its caller sent it at, as a local message would. Without it every call runs at the server's own priority.
+
+## The sensor's driver, made with QNX's driver kit
+
+`driver/devc-sensor.c` is the driver of the serial port arm's sensor is wired to: a 16550 UART driver written with QNX's Character I/O and UART driver kit, `libio-char` in the SDP. The kit's library answers the programs: open, read, write, `stty`, `select()` and the terminal's device-control calls. The driver is the part that touches the chip: its registers, its interrupt, and what `stty` asks of it. `make` builds it as `build/<arch>/devc-sensor`.
+
+```
+devc-sensor [the kit's own options, such as -b 9600] [port,irq]
+```
+
+The port is in hex and the interrupt in decimal, as QNX's own serial drivers take them. The default is `2e8,5`, and the device is `/dev/sersensor1`.
+
+Nothing in the driver knows of slashnet, and nothing in slashnet knows of the driver. Once a key lists `/dev/sersensor1`, every machine that holds the key has the sensor at `/net/arm/dev/sersensor1`, and a stock `cat` or `stty` there reaches the driver as one on arm does.
+
+The driver needs no root either. Under a security policy, `policy/sensor.policy` gives it a type that may take the port, its interrupt and the device's name, and nothing else. Once it has them the kit switches it to a second type that holds no rights at all. With no policy, it gets the same abilities at start:
+
+```
+on -T devc_sensor_t -u sensor devc-sensor
+on -u sensor -A nonroot,allow,pathspace -A nonroot,allow,public_channel -A nonroot,allow,rsrcdbmgr -A nonroot,allow,io -A nonroot,allow,interrupt devc-sensor
+```
 
 ## The two programs
 
@@ -196,11 +215,11 @@ fwd -n name -a address -k key-file [-p port] [-t seconds]
 
 ## Tried on 14 November 2026
 
-Two QNX 8.0 machines in QEMU, a (the user) and b (the owner), both programs running as an ordinary user under an enforced security policy made from mkqnximage's own plus the two files in `policy/`.
+Two QNX 8.0 machines in QEMU, brain (the user) and arm (the owner), both programs running as an ordinary user under an enforced security policy made from mkqnximage's own plus the two files in `policy/`.
 
-| From a, with a key for user `qnxuser` | Result |
+| From brain, with a key for user `qnxuser` | Result |
 |---|---|
-| Read a file in a `rw` folder; create one | Works. The new file belongs to `qnxuser` on b. |
+| Read a file in a `rw` folder; create one | Works. The new file belongs to `qnxuser` on arm. |
 | Read a file in a `ro` folder | Works. |
 | Write to it, create a file beside it, remove it, move it out, or give it a second name in a `rw` folder | Permission denied. |
 | Read a file in a folder that isn't listed | Permission denied. |
@@ -209,30 +228,40 @@ Two QNX 8.0 machines in QEMU, a (the user) and b (the owner), both programs runn
 | Give a second name to a link that points outside the list | Permission denied; no file is made. |
 | Move a folder that has a `ro` path listed below it | Permission denied. Files beside the `ro` path still move. |
 | A name outside the list that exists, and one that doesn't | Permission denied for both. |
-| `ls /net/b` and `ls /net/b/dev`, folders above the listed paths | Only the names that lead to listed paths. |
-| Read a root-only file inside a `rw` folder | Permission denied, by b's own file permissions. `ls -l` shows it. |
+| `ls /net/arm` and `ls /net/arm/dev`, folders above the listed paths | Only the names that lead to listed paths. |
+| Read a root-only file inside a `rw` folder | Permission denied, by arm's own file permissions. `ls -l` shows it. |
 | `stty` on a `rw` serial port; change its speed | Works; the speed changes. |
 | `stty` on a `ro` serial port; change its speed | Prints the settings; the speed doesn't change. |
 | Read a published value under `ro`; publish to it | Reads; Permission denied. |
 | Send a listed named service its own message; open one that isn't listed | Answered; Permission denied. |
-| The same paths with a key b doesn't know | Permission denied for all. b logs the address it turned away. |
+| The same paths with a key arm doesn't know | Permission denied for all. arm logs the address it turned away. |
 | A third machine: TLS with a made-up key, TLS with no key, a request with no TLS | Handshake refused; handshake refused; connection closed with nothing sent back. |
 | The policy: a place under `/net` it doesn't list; a key whose user it doesn't list | `resmgr_attach: Permission denied`; `can't become user user2: Operation not permitted`. |
-| `slashnet start` from the settings file and `slashnet status`, on both machines (15 November) | Both programs start with their types. a: `reachable: yes`, 13 calls, none without an answer. b: one machine connected, none refused. |
+| `slashnet start` from the settings file and `slashnet status`, on both machines (15 November) | Both programs start with their types. brain: `reachable: yes`, 13 calls, none without an answer. arm: one machine connected, none refused. |
 | 32 processes, 50 files of 30,000 bytes each; 100 processes, 20 files of 4,000 bytes each (`tests/many`) | Every byte read back as written. |
 | One `write()` of 20 MB | Arrives whole, in pieces of 8 MB. |
 
-**Priority**, in the same setup: 5,000 small device-control calls from a at priority 30, one every 2 ms, while a priority-5 program copies 20 MB files to b through the same forwarder and b's two processors are busy for 8 seconds at priority 15. Worst call, two runs each: 7.7 s and 7.2 s without `-c`; 3.0 ms and 3.3 ms with `-c 40`. With b idle the worst was 1.4 ms, and the middle call takes 0.6 ms in every run. The 20 MB file arrives with the same checksum. An open and its close take 1.5 ms. These are emulated machines, so the numbers show the direction, not a bound.
+**Priority**, in the same setup: 5,000 small device-control calls from brain at priority 30, one every 2 ms, while a priority-5 program copies 20 MB files to arm through the same forwarder and arm's two processors are busy for 8 seconds at priority 15. Worst call, two runs each: 7.7 s and 7.2 s without `-c`; 3.0 ms and 3.3 ms with `-c 40`. With arm idle the worst was 1.4 ms, and the middle call takes 0.6 ms in every run. The 20 MB file arrives with the same checksum. An open and its close take 1.5 ms. These are emulated machines, so the numbers show the direction, not a bound.
 
-**The cable pulled**, in the same setup: b taken off the network for 8 seconds while three programs on a hold its files open: one reading a file every half second (`tests/hold`), `cat` waiting on b's serial port, one waiting in `poll()`.
+**The sensor's driver**, on 15 November, in the same setup with one more serial port on arm and a stand-in sensor writing a line a second to it. The driver, the server and the forwarder each run as an ordinary user under its own policy type, the driver's from `policy/sensor.policy`.
 
-| Seconds after the cable is pulled | On a |
+| From brain, with a key that lists `/dev/sersensor1` as `ro` | Result |
 |---|---|
-| About 3 | The forwarder logs that b is lost. `cat` ends with "Potentially recoverable i/o error", `poll()` returns, and the read of the file already open fails with the same error. |
+| `ls -l /net/arm/dev` | `sersensor1` beside `ser1`, the only two devices the key lists. |
+| `cat /net/arm/dev/sersensor1` | The sensor's lines, one a second. |
+| `stty < /net/arm/dev/sersensor1` | `Type: serial`, 9600 baud, 8 bits, no parity: the settings as `devc-sensor` holds them. |
+| `echo x > /net/arm/dev/sersensor1` | Permission denied. |
+| The priority test above, with its 5,000 calls made on the sensor's device | Worst call, two runs each: 7.2 s and 7.2 s without a carried priority; 3.2 ms and 2.8 ms with `-c 40`. With arm idle the worst was 4.2 ms, and the middle call takes 0.6 to 0.7 ms. |
+
+**The cable pulled**, in the same setup: arm taken off the network for 8 seconds while three programs on brain hold its files open: one reading a file every half second (`tests/hold`), `cat` waiting on arm's serial port, one waiting in `poll()`.
+
+| Seconds after the cable is pulled | On brain |
+|---|---|
+| About 3 | The forwarder logs that arm is lost. `cat` ends with "Potentially recoverable i/o error", `poll()` returns, and the read of the file already open fails with the same error. |
 | Until the cable is back | A new open fails after 3 seconds: "Connection timed out". |
 | 8, the cable back | The next new open works. The file opened before still returns the error, to the end of the run. |
 
-b logged that a stopped answering in the same second as a did, and closed the three files.
+arm logged that brain stopped answering in the same second as brain did, and closed the three files.
 
 ## Every program in the image
 
@@ -244,7 +273,7 @@ compat/run /net/arm/data/compat /net/arm/dev/ser1 /net/arm/dev/hd0
 
 `compat/programs` lists, for each program, a command that uses a file, a serial port or a disk. Each command runs twice: on a small folder of files on this machine, and on a copy of the folder on the other machine. A program works when both runs print the same and end with the same status. A program in the image that the list doesn't name is reported, so the count can't leave one out.
 
-On 14 November 2026, on the two emulated machines with no security policy, as root with a key for b's root:
+On 14 November 2026, on the two emulated machines with no security policy, as root with a key for arm's root:
 
 **199 programs. 97 work on a file or a device: 95 work unchanged on the other machine's, 2 don't. 62 take no file or device. 40 were not tried:** drivers, services, start-up scripts, the kernel, programs that need a person at a terminal, and two whose own libraries are missing from the image.
 

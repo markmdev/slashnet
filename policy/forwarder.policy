@@ -2,7 +2,7 @@
 #
 # Add these rules to that machine's security policy, and start the forwarder as an ordinary user of its own:
 #
-#     on -T slashnet_fwd_t -u slashnet fwd -n arm -a 10.0.0.2 -k /etc/slashnet/arm.key
+#     on -T slashnet_fwd_t -u slashnet fwd -n arm -a 10.0.0.2 -k /etc/slashnet/brain.key
 #
 # It starts as slashnet_fwd_t, which may take its place under /net. Once the place is taken it switches itself to
 # slashnet_fwd_t__run, which may talk to the network stack and do nothing else that needs a privilege.
@@ -16,8 +16,8 @@ derive_type slashnet_fwd_t run slashnet_fwd_t__run;
 
 # Two paths for each machine this one forwards to: its place under /net, and its status file.
 allow_attach slashnet_fwd_t {
-    /net/b
-    /dev/slashnet/b
+    /net/arm
+    /dev/slashnet/arm
 };
 
 allow slashnet_fwd_t self:ability {

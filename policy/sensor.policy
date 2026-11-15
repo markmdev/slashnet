@@ -1,0 +1,42 @@
+# QNX security policy rules for devc-sensor, the driver of the sensor's serial port.
+#
+# Add these rules to the policy of the machine the sensor is wired to, and start the driver as an ordinary user:
+#
+#     on -T devc_sensor_t -u sensor devc-sensor
+#
+# It starts as devc_sensor_t, which may take the sensor's port, its interrupt and the device's name, and nothing else.
+# Once the driver has them, QNX's driver kit switches it to devc_sensor_t__run, which holds no rights at all.
+#
+# For another machine to reach the device, add devc_sensor_t to the channel_connect list in server.policy, and
+# put these rules above the server's: a type has to be declared before a rule names it.
+
+type devc_sensor_t;
+type devc_sensor_t__run;
+derive_type devc_sensor_t run devc_sensor_t__run;
+
+allow_attach devc_sensor_t {
+    /dev/sersensor1
+};
+
+# io:0 is the right to ask for port access, and interrupt:5 is the sensor's interrupt: change the 5 with the wiring.
+# rsrcdbmgr is the device's number: without it the driver kit asks for one for ever and the driver never comes up.
+allow devc_sensor_t self:ability {
+    nonroot
+    pathspace
+    public_channel
+    rsrcdbmgr
+    io:0
+    interrupt:5
+    prot_exec
+    map_fixed
+    settypeid:devc_sensor_t__run
+};
+
+# Whatever starts the driver needs a rule of its own, as the server's starter does. This is what a root shell's type
+# needed in an image made by mkqnximage, to start it as user 1001:
+# allow user_root_t self:ability {
+#     settypeid:devc_sensor_t
+#     spawn_setuid:1001
+#     spawn_setgid:1001
+#     gain_priv:pathspace,public_channel,rsrcdbmgr,io,interrupt,settypeid
+# };
