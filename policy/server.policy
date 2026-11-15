@@ -25,9 +25,16 @@ allow slashnet_reach self:ability {
     network/jailroot
 };
 
+# The server's status file.
+allow_attach slashnet_srv_t {
+    /dev/slashnet/serving
+};
+
 # What the first type holds on top of that, and the second doesn't.
 allow slashnet_srv_t self:ability {
     nonroot
+    pathspace
+    public_channel
     setuid:1000
     setgid:1000
     channel_connect:slogger_t
@@ -36,3 +43,13 @@ allow slashnet_srv_t self:ability {
     map_fixed
     settypeid:slashnet_srv_t__run
 };
+
+# Whatever starts the server needs a rule of its own: it may switch a new process to the server's type and start it as
+# the server's user (1001 here). gain_priv lists what the server's type holds beyond the starter's; the policy compiler
+# names any that is missing. This is what a root shell's type needed in an image made by mkqnximage:
+# allow user_root_t self:ability {
+#     settypeid:slashnet_srv_t
+#     spawn_setuid:1001
+#     spawn_setgid:1001
+#     gain_priv:pathspace,public_channel,channel_connect,settypeid
+# };

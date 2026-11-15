@@ -1,0 +1,100 @@
+#!/bin/sh
+# slashnet: this machine's side, started from one settings file.
+#
+#   slashnet start      start what the settings file lists (and stop what ran before)
+#   slashnet stop
+#   slashnet status     every machine this one reaches and every key it serves
+#   slashnet key <name> <port> <user> <ro|rw> <path> [<ro|rw> <path> ...]
+#                       make a key that lets another machine open those paths here, as that user
+#
+# The settings file is /etc/slashnet.conf. One line for each thing:
+#
+#   machine <name> <address> <port> <key file>    reach another machine's files and devices at /net/<name>
+#   serve <keys file> [<priority>]                let other machines in; a call keeps its caller's priority up to this one
+#   user <name>                                   the user both programs run as; neither needs root
+
+conf=${SLASHNET_CONF:-/etc/slashnet.conf}
+bin=$(dirname "$0")
+setting() { sed -n "s/^$1[[:space:]][[:space:]]*//p" "$conf" 2>/dev/null; }
+
+# The names below keep clear of the shell's own words: ksh already has a "stop".
+halt() { slay -f fwd srv >/dev/null 2>&1; }
+
+begin() {
+    [ -r "$conf" ] || { echo "slashnet: no settings file at $conf" >&2; exit 1; }
+    halt
+    as=
+    user=$(setting user | head -1)
+    [ "$user" ] && as="-u $(id -u "$user"):$(id -g "$user")"
+    # Under a QNX security policy each program starts with its type from policy/. Without one it gets the one ability it
+    # needs to start, and denies and locks it for itself once it runs.
+    policy=
+    [ -e /proc/boot/secpol.bin ] && policy=yes
+
+    # Each program's own words while it starts go to a file; what it says once it runs is in the system log (slog2info).
+    setting machine | while read name address port key; do
+        if [ "$policy" ]; then on -T slashnet_fwd_t $as "$bin/fwd" -n "$name" -a "$address" -p "$port" -k "$key" </dev/null >"/tmp/slashnet.$name" 2>&1 &
+        else on $as -A nonroot,allow,pathspace "$bin/fwd" -n "$name" -a "$address" -p "$port" -k "$key" </dev/null >"/tmp/slashnet.$name" 2>&1 &
+        fi
+    done
+    setting serve | head -1 | while read keys priority; do
+        if [ "$policy" ]; then on -T slashnet_srv_t $as "$bin/srv" -f "$keys" ${priority:+-c $priority} </dev/null >/tmp/slashnet.serving 2>&1 &
+        else
+            # The server becomes each key's user, so it may become those users and nobody else.
+            may="-A nonroot,allow,pathspace"
+            for u in $(sed -n 's/^[[:space:]]*user[[:space:]][[:space:]]*//p' "$keys" | sort -u); do
+                may="$may -A nonroot,allow,setuid:$(id -u "$u") -A nonroot,allow,setgid:$(id -g "$u")"
+            done
+            on $as $may "$bin/srv" -f "$keys" ${priority:+-c $priority} </dev/null >/tmp/slashnet.serving 2>&1 &
+        fi
+    done
+
+    # Each one that is up has its status file by now. One that isn't says why.
+    sleep 1
+    for name in $(setting machine | sed 's/[[:space:]].*//') $(setting serve | head -1 | sed 's/.*/serving/'); do
+        [ -e "/dev/slashnet/$name" ] && continue
+        echo "slashnet: $name didn't start:" >&2
+        cat "/tmp/slashnet.$name" >&2
+    done
+}
+
+show() {
+    found=
+    for f in /dev/slashnet/*; do
+        [ -e "$f" ] || continue
+        [ "$found" ] && echo
+        cat "$f"
+        found=yes
+    done
+    [ "$found" ] || { echo "slashnet isn't running on this machine."; exit 1; }
+}
+
+make_key() {
+    [ $# -ge 5 ] || { echo "usage: slashnet key <name> <port> <user> <ro|rw> <path> [<ro|rw> <path> ...]" >&2; exit 2; }
+    name=$1 port=$2 user=$3
+    shift 3
+    keys=$(setting serve | head -1 | sed 's/[[:space:]].*//')
+    keys=${keys:-/etc/slashnet/keys}
+    file=$(dirname "$keys")/$name.key
+    umask 077
+    mkdir -p "$(dirname "$keys")"
+    "$bin/srv" -K "$name" > "$file" || exit 1
+    {
+        cat "$file"
+        echo "  port $port"
+        echo "  user $user"
+        while [ $# -ge 2 ]; do echo "  allow $1 $2"; shift 2; done
+    } >> "$keys"
+    owner=$(setting user | head -1)
+    [ "$owner" ] && chown "$owner" "$(dirname "$keys")" "$keys" "$file"
+    echo "The key is in $file. Copy that file to the other machine and name it on a 'machine' line in its settings file."
+    echo "Run 'slashnet start' here to serve it."
+}
+
+case $1 in
+start) begin ;;
+stop) halt ;;
+status) show ;;
+key) shift; make_key "$@" ;;
+*) sed -n '2,9p' "$0" | sed 's/^# \{0,1\}//' >&2; exit 2 ;;
+esac

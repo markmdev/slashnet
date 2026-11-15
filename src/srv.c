@@ -30,6 +30,7 @@
 #include <netinet/tcp.h>
 #include <sys/dispatch.h>
 #include <sys/iomsg.h>
+#include <sys/mman.h>
 #include <sys/neutrino.h>
 #include <sys/procmgr.h>
 #include <sys/socket.h>
@@ -41,6 +42,9 @@
 #include "log.h"
 #include "proto.h"
 #include "rights.h"
+#include "status.h"
+
+#define STATUS_FILE "/dev/slashnet/serving"
 
 #define MAX_KEYS    16
 #define MAX_PAYLOAD (16u << 20)
@@ -111,6 +115,13 @@ static const struct key *key;   /* the one key this process serves */
 static void *setup;
 static int wait_prio;           /* 0: every call runs at this program's own priority */
 
+/* What the status file shows for one key. Shared between the key's process, which counts, and the first process, which shows it. */
+struct tally {
+    _Atomic unsigned machines, connections, files;
+    _Atomic unsigned long calls, refused;
+};
+static struct tally *tally;
+
 static void on_cancel(int sig) { (void)sig; }
 
 /*
@@ -134,6 +145,7 @@ static void handle_unref(struct handle *h)
     pthread_mutex_lock(&lock);
     if (--h->refs) { pthread_mutex_unlock(&lock); return; }
     pthread_mutex_unlock(&lock);
+    tally->files--;
     if (h->dir) closedir(h->dir);
     if (h->named) name_close(h->fd); else close(h->fd);
     pthread_mutex_destroy(&h->listing);
@@ -389,6 +401,7 @@ static int open_file(struct session *n, const struct frame *f, const char *path,
     }
     if (h->fd == -1) { int err = errno; free(h); return err; }
     if (!h->named && follow && fstat(h->fd, &st) == 0 && S_ISDIR(st.st_mode)) h->folder = strdup(path);
+    tally->files++;
     pthread_mutex_init(&h->listing, NULL);
     *token = h->token;
     pthread_mutex_lock(&lock);
@@ -661,6 +674,8 @@ static int do_msg(struct link *s, struct session *n, struct handle *h, struct fr
             if (!err) reply_len = reply_length(type, status, reply, cap);
         }
     }
+    tally->calls++;
+    if (err == EACCES) tally->refused++;
     say(SLOG2_DEBUG1, "%s: msg type %#x len %u cap %u prio %u -> %ld%s%s", key->name, type, f->len, cap, f->prio, status,
         err ? " " : "", err ? strerror(err) : "");
     err = err ? reply_frame(s, f, 0, (uint32_t)err, NULL, 0) : reply_frame(s, f, status, 0, reply, reply_len);
@@ -679,6 +694,7 @@ static void work(struct link *s, struct frame *joining)
         if (n) session_leave(n, &me);
         return;
     }
+    tally->connections++;
     for (;;) {
         struct handle *h = NULL;
         struct frame f;
@@ -708,6 +724,8 @@ static void work(struct link *s, struct frame *joining)
                 err = do_path(n, &f, payload, payload + f.path_len, &token, &out, &out_len);
                 flight_remove(&fl);
             }
+            tally->calls++;
+            if (err == EACCES) tally->refused++;
 
             say(SLOG2_DEBUG1, "%s: path request %u on %s, ioflag %#x mode %#o -> %s", key->name, f.subtype, payload, f.arg, f.mode, err ? strerror(err) : "ok");
             f.token = token;
@@ -751,6 +769,7 @@ static void work(struct link *s, struct frame *joining)
         if (gone) break;
     }
     free(payload);
+    tally->connections--;
     session_leave(n, &me);
 }
 
@@ -772,7 +791,9 @@ static void hold_session(struct link *s, struct frame *hello, const char *from)
     errno = 0;
     if (!reply_frame(s, hello, 0, 0, NULL, 0)) {
         say(SLOG2_INFO, "%s: %s connected", key->name, from);
+        tally->machines++;
         link_read(s, &byte, 1);
+        tally->machines--;
     }
     silent = errno == ETIMEDOUT;
     count = session_end(n);
@@ -804,6 +825,7 @@ static void *serve(void *arg)
 }
 
 static const unsigned CHANGE_USER[] = { PROCMGR_AID_SETUID, PROCMGR_AID_SETGID };
+static const unsigned GIVE_UP[] = { PROCMGR_AID_SETUID, PROCMGR_AID_SETGID, PROCMGR_AID_PATHSPACE };
 
 /* Becomes the key's user for good: after this the process can't become anyone else. */
 static int become(const struct key *k)
@@ -865,12 +887,41 @@ static int serve_key(const struct key *k, int detail)
     }
 }
 
+/* What the first process keeps of each key once the secrets are wiped: enough to name it in the status file and the log. */
+static struct { char name[64], user[64]; int port; _Atomic int ended; } served[MAX_KEYS];
+static int nserved;
+
+/* The text of /dev/slashnet/serving. */
+static size_t status_text(char *text, size_t size)
+{
+    size_t at = 0;
+    int i, len;
+
+    for (i = 0; i < nserved && at < size - 1; i++) {
+        const struct tally *t = &tally[i];
+        if (served[i].ended) len = snprintf(text + at, size - at, "key %s: its process ended, so it is not served\n", served[i].name);
+        else len = snprintf(text + at, size - at, "key %s, port %d, as user %s: machines connected %u, connections %u, open files %u, calls %lu, refused %lu\n",
+                            served[i].name, served[i].port, served[i].user, t->machines, t->connections, t->files, t->calls, t->refused);
+        at += len < 0 ? 0 : (size_t)len < size - at ? (size_t)len : size - at - 1;
+    }
+    return at;
+}
+
+static void *show_status(void *arg)
+{
+    dispatch_context_t *ctp = dispatch_context_alloc(arg);
+
+    while (ctp && (ctp = dispatch_block(ctp))) dispatch_handler(ctp);
+    return NULL;
+}
+
 int main(int argc, char **argv)
 {
     static struct key keys[MAX_KEYS];
     const char *file = KEYS_FILE;
-    static char names[MAX_KEYS][sizeof keys[0].name];
     pid_t pids[MAX_KEYS], pid;
+    dispatch_t *dpp;
+    pthread_t t;
     int opt, n, i, status, detail = 0;
 
     while ((opt = getopt(argc, argv, "f:c:vK:")) != -1) {
@@ -896,22 +947,37 @@ int main(int argc, char **argv)
         }
     }
 
+    tally = mmap(NULL, sizeof *tally * MAX_KEYS, PROT_READ | PROT_WRITE, MAP_SHARED | MAP_ANON, -1, 0);
+    if (tally == MAP_FAILED) { perror("mmap"); return 1; }
+
     /* One process for each key, so no process ever holds another key's secret or another key's user. */
     for (i = 0; i < n; i++) {
-        strcpy(names[i], keys[i].name);
+        strcpy(served[i].name, keys[i].name);
+        strcpy(served[i].user, keys[i].user);
+        served[i].port = keys[i].port;
         if ((pids[i] = fork()) == -1) { perror("fork"); return 1; }
         if (pids[i] == 0) {
             const struct key mine = keys[i];
             memset(keys, 0, sizeof keys);
+            tally += i;
             return serve_key(&mine, detail);
         }
     }
     memset(keys, 0, sizeof keys);
-    if (rights_give_up(CHANGE_USER, 2)) { perror("giving up the right to change user"); return 1; }
+    nserved = n;
+
+    /* The status file is the one thing the first process does from here on. A server started without the right to take
+       a place in the path space serves its keys all the same, and says the file is missing. */
+    if (!(dpp = dispatch_create()) || status_attach(dpp, STATUS_FILE, status_text) || pthread_create(&t, NULL, show_status, dpp))
+        fprintf(stderr, "%s: no status file at %s: %s\n", argv[0], STATUS_FILE, strerror(errno));
+    if (rights_give_up(GIVE_UP, 3)) { perror("giving up the rights needed only to start"); return 1; }
 
     /* A key's process that ends takes only its own key down. The others go on serving theirs. */
     while ((pid = wait(&status)) != -1)
         for (i = 0; i < n; i++)
-            if (pids[i] == pid) fprintf(stderr, "%s: the process for key %s ended. The key is not served until %s is started again\n", argv[0], names[i], argv[0]);
+            if (pids[i] == pid) {
+                served[i].ended = 1;
+                fprintf(stderr, "%s: the process for key %s ended. The key is not served until %s is started again\n", argv[0], served[i].name, argv[0]);
+            }
     return 1;
 }

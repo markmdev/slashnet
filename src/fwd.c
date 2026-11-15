@@ -23,6 +23,7 @@ struct ocb;
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <time.h>
 #include <arpa/inet.h>
 #include <netinet/in.h>
 #include <netinet/tcp.h>
@@ -40,6 +41,7 @@ struct ocb;
 #include "log.h"
 #include "proto.h"
 #include "rights.h"
+#include "status.h"
 
 #define IDLE    16
 #define FLIGHTS 32
@@ -91,6 +93,12 @@ static int files;                   /* files open in it */
 static uint32_t next_request;
 static struct { int64_t rcvid; uint32_t request; unsigned session; } opening[FLIGHTS];   /* requests on paths still waiting */
 static int trouble;                 /* why the last try to reach the other machine failed, 0 if it didn't */
+static time_t tried;                /* when that try was */
+static time_t heard;                /* when the other machine last answered */
+static unsigned long calls, dropped;    /* requests sent to it, and those that got no answer */
+static const char *key_name;
+static iofunc_attr_t away_attr;     /* how /net/<name> itself looks while its machine can't be reached */
+static resmgr_io_funcs_t away_funcs;
 
 /* A new connection to the other machine. NULL with errno: connect()'s own when it can't be reached, EACCES when it won't take our key. */
 static struct link *dial(void)
@@ -203,6 +211,7 @@ static unsigned session_now(void)
             say(SLOG2_ERROR, "/net/%s: can't reach %s port %d: %s", name, host, ntohs(server.sin_port),
                 err == EACCES ? "it doesn't take this key" : strerror(err));
         trouble = err;
+        tried = time(NULL);
         pthread_mutex_unlock(&starting);
         errno = err;
         return 0;
@@ -213,6 +222,7 @@ static unsigned session_now(void)
     session_token = f.token;
     files = 0;
     alive = 1;
+    heard = time(NULL);
     m->session = session = ++sessions;
     m->link = l;
     pthread_mutex_unlock(&lock);
@@ -278,6 +288,16 @@ static void give_back(struct conn *c, int broken)
     free(c);
 }
 
+/* For the status file: one more request sent, and whether its answer came. */
+static void count(int failed)
+{
+    pthread_mutex_lock(&lock);
+    calls++;
+    if (failed) dropped++;
+    else heard = time(NULL);
+    pthread_mutex_unlock(&lock);
+}
+
 /* One request on an open file and its answer. Returns the errno for the caller; *reply is malloc'd when the answer carries bytes. */
 static int call(resmgr_context_t *ctp, struct ocb *o, struct frame *f, const void *payload, void **reply)
 {
@@ -297,6 +317,7 @@ static int call(resmgr_context_t *ctp, struct ocb *o, struct frame *f, const voi
     pthread_mutex_unlock(&o->lock);
 
     failed = exchange(c->link, f, payload, reply);
+    count(failed);
 
     pthread_mutex_lock(&o->lock);
     if (slot != -1) o->flight[slot].rcvid = 0;
@@ -347,6 +368,7 @@ static int path_call(resmgr_context_t *ctp, const struct _io_connect *in, const 
     pthread_mutex_unlock(&lock);
 
     failed = exchange(c->link, f, payload, reply);
+    count(failed);
 
     pthread_mutex_lock(&lock);
     if (slot >= 0) opening[slot].rcvid = 0;
@@ -506,16 +528,42 @@ static int fwd_close_ocb(resmgr_context_t *ctp, void *reserved, struct ocb *o)
     return EOK;
 }
 
+/*
+ * `ls -l /net` asks about /net/<name> itself, without reading it. While the machine can't be reached that still gets
+ * an answer: a folder nobody may enter, dated when the machine last answered. Everything else says why it failed.
+ */
+static int away_open(resmgr_context_t *ctp, io_open_t *msg)
+{
+    iofunc_ocb_t *ocb = NULL;
+    int err;
+
+    iofunc_attr_lock(&away_attr);
+    pthread_mutex_lock(&lock);
+    away_attr.mtime = away_attr.atime = away_attr.ctime = heard;
+    pthread_mutex_unlock(&lock);
+    away_attr.flags &= ~(IOFUNC_ATTR_MTIME | IOFUNC_ATTR_ATIME | IOFUNC_ATTR_CTIME);
+    if (!(err = iofunc_open(ctp, msg, &away_attr, NULL, NULL)) && !(ocb = iofunc_ocb_calloc(ctp, &away_attr))) err = ENOMEM;
+    if (ocb && (err = iofunc_ocb_attach(ctp, msg, ocb, &away_attr, &away_funcs))) iofunc_ocb_free(ocb);
+    iofunc_attr_unlock(&away_attr);
+    return err;
+}
+
 static int fwd_open(resmgr_context_t *ctp, io_open_t *msg, RESMGR_HANDLE_T *handle, void *extra)
 {
+    int about_machine = !msg->connect.path[0] && !(msg->connect.ioflag & (_IO_FLAG_RD | _IO_FLAG_WR));
     struct frame f = { 0 };
     struct file *file;
     struct ocb *o;
-    int err;
+    int err, away;
 
     (void)handle;
     (void)extra;
     if (msg->connect.extra_type != _IO_CONNECT_EXTRA_NONE) return ENOTSUP;
+    /* A machine that didn't answer a moment ago isn't tried again just to be listed. */
+    pthread_mutex_lock(&lock);
+    away = !alive && trouble && time(NULL) - tried < patience;
+    pthread_mutex_unlock(&lock);
+    if (about_machine && away) return away_open(ctp, msg);
     if (!(file = calloc(1, sizeof *file))) return ENOMEM;
     if (!(o = handle_on(file))) { free(file); return ENOMEM; }
     if ((err = path_call(ctp, &msg->connect, NULL, 0, &f, NULL, &file->session))) {
@@ -523,7 +571,10 @@ static int fwd_open(resmgr_context_t *ctp, io_open_t *msg, RESMGR_HANDLE_T *hand
         pthread_mutex_destroy(&o->lock);
         free(o);
         free(file);
-        return err;
+        pthread_mutex_lock(&lock);
+        away = !alive;
+        pthread_mutex_unlock(&lock);
+        return about_machine && away ? away_open(ctp, msg) : err;
     }
     file->token = f.token;
     pthread_mutex_lock(&lock);
@@ -782,6 +833,33 @@ RELAY(acl, io_acl_t)
 /* The 64-bit forms of read, write and utime carry the same kind of message; their types are checked on the machine. */
 static int fwd_any(resmgr_context_t *ctp, void *msg, struct ocb *o) { return relay(ctp, msg, o); }
 
+/* The text of /dev/slashnet/<name>. */
+static size_t status(char *text, size_t size)
+{
+    char when[32] = "never";
+    struct conn *c;
+    struct tm tm;
+    int n = 0, len;
+
+    pthread_mutex_lock(&lock);
+    for (c = conns; c; c = c->next) n++;
+    if (heard) strftime(when, sizeof when, "%Y-%m-%d %H:%M:%S", localtime_r(&heard, &tm));
+    len = snprintf(text, size,
+                   "/net/%s is %s port %d, with the key %s\n"
+                   "reachable: %s%s\n"
+                   "last answered: %s\n"
+                   "sessions so far: %u\n"
+                   "connections: %d, %d of them idle\n"
+                   "open files: %d\n"
+                   "calls: %lu, with no answer: %lu\n",
+                   name, host, ntohs(server.sin_port), key_name,
+                   alive ? "yes" : trouble ? "no: " : "no: not tried since it was lost",
+                   alive || !trouble ? "" : trouble == EACCES ? "it doesn't take this key" : strerror(trouble),
+                   when, sessions, alive ? n + 1 : 0, alive ? nidle : 0, alive ? files : 0, calls, dropped);
+    pthread_mutex_unlock(&lock);
+    return len < 0 ? 0 : (size_t)len < size ? (size_t)len : size - 1;
+}
+
 int main(int argc, char **argv)
 {
     const char *key_file = NULL;
@@ -809,6 +887,7 @@ int main(int argc, char **argv)
         fprintf(stderr, "%s: %s must hold one key: its name and its secret\n", argv[0], key_file);
         return 2;
     }
+    key_name = strdup(key.name);
     if (!(setup = link_setup(&key, 0))) { fprintf(stderr, "%s: can't set up TLS\n", argv[0]); return 1; }
     server.sin_family = AF_INET;
     server.sin_port = htons((uint16_t)port);
@@ -856,6 +935,8 @@ int main(int argc, char **argv)
     io_funcs.utime64 = (void *)fwd_any;
 
     iofunc_attr_init(&mount_attr, S_IFDIR | 0755, NULL, NULL);
+    iofunc_attr_init(&away_attr, S_IFDIR, NULL, NULL);
+    iofunc_func_init(0, NULL, _RESMGR_IO_NFUNCS, &away_funcs);
     memset(&rattr, 0, sizeof rattr);
     rattr.nparts_max = 1;
     rattr.msg_max_size = 8192;
@@ -870,7 +951,12 @@ int main(int argc, char **argv)
         perror("message_attach");
         return 1;
     }
-    /* The place under /net is taken; the right to take places in the path space isn't needed again. */
+    snprintf(path, sizeof path, "/dev/slashnet/%s", name);
+    if (status_attach(dpp, path, status)) {
+        perror(path);
+        return 1;
+    }
+    /* The places are taken; the right to take places in the path space isn't needed again. */
     if (rights_give_up((const unsigned[]){ PROCMGR_AID_PATHSPACE }, 1)) { perror("giving up the right to attach paths"); return 1; }
 
     /* Says in the log, now rather than at the first open, whether the other machine answers. */
