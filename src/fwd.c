@@ -62,10 +62,18 @@ struct file {
     int users;                      /* the program's own handle on it, and the memory manager's when the file is mapped */
 };
 
+/* A call on an open file, from when its caller's message is taken until that caller has its answer. */
+struct flight {
+    int64_t rcvid;
+    uint32_t request;
+    int sent, gave_up;              /* it went to the other machine; its caller stopped waiting for it */
+    struct flight *next;
+};
+
 struct ocb {
     struct file *file;
     pthread_mutex_t lock;
-    struct { int64_t rcvid; uint32_t request; int sent, gave_up; } flight[FLIGHTS];
+    struct flight *flights;
     int unsettled;                  /* calls their callers gave up on that the other machine hasn't answered yet */
     pthread_cond_t settled;
     char *late;                     /* what a read brought back after its caller gave up: the next read's first bytes */
@@ -75,7 +83,7 @@ struct ocb {
     pthread_t watcher;
     int watching;
     struct conn *watch_conn;
-    uint32_t watch_prio;            /* the priority of the caller it waits for */
+    uint32_t watch_prio;            /* the highest priority among the callers it waits for */
 };
 
 static const char *name, *host;
@@ -338,6 +346,7 @@ static void *stock(void *arg)
         session = sessions;
         pthread_mutex_unlock(&lock);
         if ((c = join(session))) give_back(c, 0);
+        else usleep(100000);
     }
     return NULL;
 }
@@ -370,73 +379,112 @@ static int plain_read(const void *msg, uint32_t len)
 }
 
 /*
+ * A file is put back where it stood before a read nobody took. 1 when it could be, 0 when it is not a file that
+ * can be moved (a serial port, a pipe), -1 when the connection is gone.
+ */
+static int unread(struct conn *c, struct ocb *o, uint32_t prio, uint32_t n)
+{
+    struct _io_lseek back = { .type = _IO_LSEEK, .combine_len = sizeof back, .whence = SEEK_CUR, .offset = (uint64_t)-(int64_t)n };
+    struct frame f = { .kind = F_MSG, .token = o->file->token, .len = sizeof back, .cap = sizeof(uint64_t), .prio = prio };
+
+    pthread_mutex_lock(&lock);
+    f.request = ++next_request;
+    pthread_mutex_unlock(&lock);
+    if (exchange(c->link, &f, &back, NULL)) return -1;
+    return !f.error;
+}
+
+/*
  * One request on an open file and its answer. Returns the errno for the caller; *reply is malloc'd when the answer
- * carries bytes. Returns _RESMGR_NOREPLY when the caller gave up waiting (its own time limit, or a signal) and was
- * answered already: see fwd_unblock().
+ * carries bytes. Returns _RESMGR_NOREPLY when the caller was answered already: it gave up waiting (its own time
+ * limit, or a signal; see fwd_unblock()), or an earlier read's kept bytes were its answer.
  */
 static int call(resmgr_context_t *ctp, struct ocb *o, struct frame *f, const void *payload, void **reply)
 {
     unsigned session = o->file->session;
-    uint32_t len = f->len;
+    struct flight me = { .rcvid = ctp ? ctp->rcvid : 0 }, **p;
+    uint32_t len = f->len, prio = f->prio;
     struct conn *c = NULL;
-    int slot = -1, i, failed = 0, gave_up = 0, answered = 0;
+    struct _msg_info info;
+    int failed = 0, answered = 0, stands;
 
     if (reply) *reply = NULL;
     f->token = o->file->token;
     /* Numbered across all files: the memory manager's handle on a file shares its token with the program's own. */
     pthread_mutex_lock(&lock);
-    f->request = ++next_request;
+    f->request = me.request = ++next_request;
+    stands = alive && session == sessions;
     pthread_mutex_unlock(&lock);
+
     pthread_mutex_lock(&o->lock);
-    for (i = 0; ctp && i < FLIGHTS; i++)
-        if (!o->flight[i].rcvid) { o->flight[i].rcvid = ctp->rcvid; o->flight[i].request = f->request; slot = i; break; }
-    if (slot != -1) {
+    if (ctp) {
+        me.next = o->flights;
+        o->flights = &me;
         /* A call its caller gave up on, not yet answered by the other machine, comes first: a read's bytes must not
            overtake it. This one waits for it, and its own caller can give up meanwhile. */
-        while (o->unsettled && !o->flight[slot].gave_up) pthread_cond_wait(&o->settled, &o->lock);
-        gave_up = o->flight[slot].gave_up;
-        /* What an earlier read brought back after its caller had given up is this read's answer. */
-        if (!gave_up && o->late && plain_read(payload, len)) {
-            const struct _io_read *r = payload;
-            size_t n = r->nbytes < o->late_len ? r->nbytes : o->late_len;
-
-            MsgReply(ctp->rcvid, (long)n, o->late, n);
-            o->late_len -= n;
-            if (o->late_len) memmove(o->late, o->late + n, o->late_len);
-            else { free(o->late); o->late = NULL; }
-            answered = 1;
+        while (o->unsettled && !me.gave_up) pthread_cond_wait(&o->settled, &o->lock);
+        /* A caller that gave up before this call was listed: its pulse found nothing to stop. */
+        if (!me.gave_up && MsgInfo(ctp->rcvid, &info) != -1 && (info.flags & _NTO_MI_UNBLOCK_REQ)) {
+            MsgError(ctp->rcvid, EINTR);
+            me.gave_up = 1;
         }
-        if (gave_up || answered) memset(&o->flight[slot], 0, sizeof o->flight[slot]);
-        else o->flight[slot].sent = 1;
+        if (!me.gave_up && o->late) {
+            if (stands && plain_read(payload, len)) {
+                /* What an earlier read brought back after its caller had given up is this read's answer. */
+                const struct _io_read *r = payload;
+                size_t n = r->nbytes < o->late_len ? r->nbytes : o->late_len;
+
+                MsgReply(ctp->rcvid, (long)n, o->late, n);
+                o->late_len -= n;
+                if (o->late_len) memmove(o->late, o->late + n, o->late_len);
+                answered = 1;
+            }
+            /* The session is over, or the program names a place of its own: the kept bytes are not from there. */
+            if (!stands || !o->late_len || *(const uint16_t *)payload == _IO_LSEEK) { free(o->late); o->late = NULL; o->late_len = 0; }
+        }
     }
+    me.sent = !me.gave_up && !answered;
     pthread_mutex_unlock(&o->lock);
 
-    if (!gave_up && !answered) {
+    if (me.sent) {
         if ((c = borrow(session))) {
             failed = exchange(c->link, f, payload, reply);
             count(failed);
-            give_back(c, failed);
-            if (failed) lost(session, "a call got no answer");
         }
-        if (slot != -1) {
-            pthread_mutex_lock(&o->lock);
-            if ((gave_up = o->flight[slot].gave_up)) {
-                if (c && !failed && !f->error && f->len && reply && plain_read(payload, len)) {
+        pthread_mutex_lock(&o->lock);
+        if (me.gave_up) {
+            /* Bytes came back for a caller that is gone. A file is put back where it stood; what a device handed over
+               can't be put back, so it is kept and is the file's next read. The calls behind this one wait meanwhile. */
+            if (c && !failed && !f->error && f->len && reply && plain_read(payload, len)) {
+                int moved;
+
+                pthread_mutex_unlock(&o->lock);
+                if ((moved = unread(c, o, prio, f->len)) == -1) failed = 1;
+                pthread_mutex_lock(&o->lock);
+                if (!moved) {
                     char *all = realloc(o->late, o->late_len + f->len);
                     if (all) {
                         memcpy(all + o->late_len, *reply, f->len);
                         o->late = all;
                         o->late_len += f->len;
+                        iofunc_notify_trigger(o->notify, 1, IOFUNC_NOTIFY_INPUT);
                     }
                 }
-                o->unsettled--;
-                pthread_cond_broadcast(&o->settled);
             }
-            memset(&o->flight[slot], 0, sizeof o->flight[slot]);
-            pthread_mutex_unlock(&o->lock);
+            o->unsettled--;
+            pthread_cond_broadcast(&o->settled);
         }
+        pthread_mutex_unlock(&o->lock);
+        if (c) give_back(c, failed);
+        if (failed) lost(session, "a call got no answer");
     }
-    if (gave_up || answered) {
+    if (ctp) {
+        pthread_mutex_lock(&o->lock);
+        for (p = &o->flights; *p != &me; p = &(*p)->next);
+        *p = me.next;
+        pthread_mutex_unlock(&o->lock);
+    }
+    if (me.gave_up || answered) {
         if (reply) { free(*reply); *reply = NULL; }
         return _RESMGR_NOREPLY;
     }
@@ -545,7 +593,7 @@ static void *watch(void *arg)
         int trig;
 
         pthread_mutex_lock(&o->lock);
-        events = armed_events(o);
+        if (!(events = armed_events(o))) o->watch_prio = 0;
         pthread_mutex_unlock(&o->lock);
         if (!events) break;
         /* When the wait can't go on, everyone waiting is woken: their next call tells them why. */
@@ -581,13 +629,13 @@ static int fwd_notify(resmgr_context_t *ctp, io_notify_t *msg, struct ocb *o)
 
     pthread_mutex_lock(&o->lock);
     result = iofunc_notify(ctp, msg, o->notify, conditions(revents) | (o->late ? _NOTIFY_COND_INPUT : 0), NULL, &armed);
+    if (armed && (uint32_t)ctp->info.priority > o->watch_prio) o->watch_prio = (uint32_t)ctp->info.priority;
     pthread_mutex_unlock(&o->lock);
 
     if (armed) {
         /* A new watcher each time: the one already waiting may be waiting for something else. */
         pthread_mutex_lock(&o->watch_lock);
         stop_watcher(o);
-        o->watch_prio = (uint32_t)ctp->info.priority;
         if ((o->watch_conn = borrow(o->file->session))) {
             if (pthread_create(&o->watcher, NULL, watch, o) == 0) o->watching = 1;
             else give_back(o->watch_conn, 0);
@@ -878,17 +926,18 @@ static int fwd_unblock(resmgr_context_t *ctp, io_pulse_t *msg, struct ocb *o)
     struct frame f = { .kind = F_CANCEL, .token = o->file->token, .prio = prio_now() };
     unsigned session = o->file->session;
     struct _msg_info info;
+    struct flight *fl;
     struct conn *c;
-    int i, found = 0, sent = 0;
+    int found = 0, sent = 0;
 
     (void)msg;
     if (MsgInfo(ctp->rcvid, &info) == -1 || !(info.flags & _NTO_MI_UNBLOCK_REQ)) return _RESMGR_NOREPLY;
     pthread_mutex_lock(&o->lock);
-    for (i = 0; i < FLIGHTS; i++)
-        if (o->flight[i].rcvid == ctp->rcvid && !o->flight[i].gave_up) {
-            f.request = o->flight[i].request;
-            o->flight[i].gave_up = found = 1;
-            if ((sent = o->flight[i].sent)) o->unsettled++;
+    for (fl = o->flights; fl; fl = fl->next)
+        if (fl->rcvid == ctp->rcvid && !fl->gave_up) {
+            f.request = fl->request;
+            fl->gave_up = found = 1;
+            if ((sent = fl->sent)) o->unsettled++;
             else pthread_cond_broadcast(&o->settled);
             break;
         }
