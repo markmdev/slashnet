@@ -52,11 +52,12 @@ par=none bits=8 stopb=1 baud=57600 rows=0,0</pre>
   <h2><span>01</span>How a call travels from brain to arm and back</h2>
   <div>
     <p>Two small programs, and no change to the kernel or the network stack. <code>fwd</code> runs on the machine that uses the devices, and <code>srv</code> on the machine that owns them.</p>
+    <p class="quiet">The driver drawn here is the demo sensor's own, <code>devc-sensor</code>, written for this entry with QNX's Character I/O and UART driver kit. It knows nothing of the network, and slashnet knows nothing of it. QNX's own serial driver, <code>devc-ser8250</code>, is reached the same way.</p>
 
     <figure class="call" id="fig-call">
       <div class="machine">
         <p class="who"><b>brain</b>uses the devices</p>
-        <div class="node"><code>stty</code>Any stock program. It opens a path and sends ordinary messages.</div>
+        <div class="node"><code>cat</code>Any stock program. It opens a path and sends ordinary messages.</div>
         <div class="link"><em>1</em><i></i><s></s></div>
         <div class="node ours"><b>fwd</b>The resource manager for everything under <code>/net/arm</code>.</div>
       </div>
@@ -69,12 +70,12 @@ par=none bits=8 stopb=1 baud=57600 rows=0,0</pre>
         <p class="who"><b>arm</b>owns the devices</p>
         <div class="node ours"><b>srv</b>One process for each key. It alone decides who may open what.</div>
         <div class="link"><em>3</em><i></i><s></s></div>
-        <div class="node"><code>devc-ser8250</code>The real driver of <code>/dev/ser1</code>.</div>
+        <div class="node"><code>devc-sensor</code>The sensor's driver, built with QNX's driver kit. Its device is <code>/dev/sersensor1</code>.</div>
       </div>
     </figure>
 
     <ol class="steps">
-      <li><b>The program opens <code>/net/arm/dev/ser1</code></b> and sends what it always sends: read, write, device control. It doesn't know the network is there.</li>
+      <li><b>The program opens <code>/net/arm/dev/sersensor1</code></b> and sends what it always sends: read, write, device control. It doesn't know the network is there.</li>
       <li><b><code>fwd</code> relays each message whole</b>, with the priority its caller sent it at. It interprets none of them, so a driver's own commands pass too.</li>
       <li><b><code>srv</code> checks the path against the key's list</b>, then hands the message to the real driver with <code>MsgSend()</code>, at the caller's priority and as the key's user.</li>
       <li><b>The driver's reply goes back the same way</b> to the program that is waiting. The dashed lines are the reply.</li>
@@ -144,15 +145,16 @@ par=none bits=8 stopb=1 baud=57600 rows=0,0</pre>
       </figure>
     </div>
 
-    <table>
-      <thead><tr><th>In the same setup</th><th>Time</th></tr></thead>
+    <table class="devices">
+      <thead><tr><th>The same test on two of arm's devices</th><th><code>/dev/ser1</code><br>QNX's own serial driver</th><th><code>/dev/sersensor1</code><br>the kit-built driver</th></tr></thead>
       <tbody>
-        <tr><td>The worst call with arm idle</td><td>1.4 ms</td></tr>
-        <tr><td>The middle call, in every run</td><td>0.6 ms</td></tr>
-        <tr><td>An open and its close</td><td>1.5 ms</td></tr>
+        <tr><td>The worst call, priority not carried</td><td>7.7 s and 7.2 s</td><td>7.2 s and 7.2 s</td></tr>
+        <tr><td>The worst call, priority carried</td><td>3.0 ms and 3.3 ms</td><td>3.2 ms and 2.8 ms</td></tr>
+        <tr><td>The worst call with arm idle</td><td>1.4 ms</td><td>4.2 ms</td></tr>
+        <tr><td>The middle call</td><td>0.6 ms</td><td>0.6 to 0.7 ms</td></tr>
       </tbody>
     </table>
-    <p class="quiet">The link is encrypted in all of these. The server never runs a call above the priority it was started to wait at (<code>-c</code>), so a caller can't claim more than the owning machine allows.</p>
+    <p class="quiet">The bars above are the first column, measured on 14 November. The second column is from 15 November, with the driver, the server and the forwarder each as an ordinary user under its own security policy type. An open and its close take 1.5 ms. The link is encrypted in all of these. The server never runs a call above the priority it was started to wait at (<code>-c</code>), so a caller can't claim more than the owning machine allows.</p>
   </div>
 </section>
 
