@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>slashnet: what was measured</title>
-<meta name="description" content="A stock program on one QNX 8.0 machine drives a device on another through /net. What was measured: carried priority, every program in the image, keys, a pulled cable.">
+<meta name="description" content="A stock program on one QNX 8.0 machine drives a device on another through /net. What was measured: carried priority, every program in the image, keys, a cut link.">
 <meta property="og:title" content="slashnet: another QNX 8.0 machine's devices as files">
 <meta property="og:description" content="Only the path changes. 95 of 97 stock programs work unchanged across, and an urgent call still answers in 3.2 ms while the other machine is busy.">
 <meta property="og:image" content="img/share.png">
@@ -21,7 +21,7 @@
     <a href="#priority">Priority</a>
     <a href="#programs">Programs</a>
     <a href="#keys">Keys</a>
-    <a href="#cable">Cable pulled</a>
+    <a href="#link">Link cut</a>
     <a href="#run">Run it</a>
   </nav>
 </header>
@@ -43,7 +43,7 @@ par=none bits=8 stopb=1 baud=57600 rows=0,0</pre>
   <div class="figures">
     <div><b>3.2<small>ms</small></b><p>The worst urgent call while arm is busy, with the caller's priority carried across. Without it, one call waited 7.2 s.</p></div>
     <div><b>95<small>of 97</small></b><p>Programs in the QNX 8.0 image that work on a file or a device, and work unchanged on the other machine's.</p></div>
-    <div><b>3<small>s</small></b><p>About 3 seconds from a pulled cable to a clean error in every waiting program. Nothing hangs, and nothing is reopened behind a program's back.</p></div>
+    <div><b>3<small>s</small></b><p>About 3 seconds from a cut link to a clean error in every waiting program. Nothing hangs, and nothing is reopened behind a program's back.</p></div>
   </div>
   <p class="measured">Measured on 14 and 15 November 2026 on two emulated QNX 8.0 machines (QEMU) on one cloud computer. The times show the direction, not a bound.</p>
 </section>
@@ -411,14 +411,14 @@ key brain
   </div>
 </section>
 
-<section class="part" id="cable">
-  <h2><span>05</span>The cable pulled while three programs hold arm's files</h2>
+<section class="part" id="link">
+  <h2><span>05</span>The link cut while three programs hold arm's files</h2>
   <div>
-    <p>Arm is taken off the network for 8 seconds. On brain, one program reads a file on arm every half second, <code>cat</code> waits on arm's serial port, and one waits in <code>poll()</code>.</p>
-    <ol class="timeline" id="fig-cable">
-      <li><b>0 s</b><strong>The cable is pulled</strong>Calls already sent wait for arm's answer.</li>
-      <li><b>3 s</b><strong>Arm is lost, and every program is told</strong><code>cat</code> ends with <q>Potentially recoverable i/o error</q>. <code>poll()</code> returns. The read of the open file fails with the same error. Until the cable is back, a new open fails after 3 seconds with <q>Connection timed out</q>.</li>
-      <li><b>8 s</b><strong>The cable is back</strong>The next new open works. A file opened before still returns the error until the program opens it again.</li>
+    <p>The two machines are emulated, so no cable is pulled: the network link between them is cut for 8 seconds. On brain, one program reads a file on arm every half second, <code>cat</code> waits on arm's serial port, and one waits in <code>poll()</code>.</p>
+    <ol class="timeline" id="fig-link">
+      <li><b>0 s</b><strong>The link is cut</strong>Calls already sent wait for arm's answer.</li>
+      <li><b>3 s</b><strong>Arm is lost, and every program is told</strong><code>cat</code> ends with <q>Potentially recoverable i/o error</q>. <code>poll()</code> returns. The read of the open file fails with the same error. Until the link is back, a new open fails after 3 seconds with <q>Connection timed out</q>.</li>
+      <li><b>8 s</b><strong>The link is back</strong>The next new open works. A file opened before still returns the error until the program opens it again.</li>
     </ol>
     <p class="quiet">Nothing is opened again behind a program's back: a port's settings, a file's position or a lock would not be what the program left. Arm logged the loss in the same second as brain did, and closed the three files so no port or lock stays held for a machine that is gone. Each machine writes one plain line to the system log.</p>
   </div>
@@ -459,11 +459,11 @@ key brain
 <section class="part" id="run">
   <h2><span>08</span>Run it: three commands</h2>
   <div>
-    <p>On a Linux machine that has the QNX SDP 8.0 and QEMU. The third command builds the two programs and two QNX 8.0 disks, starts both machines with one virtual cable between them, and leaves you at brain's prompt.</p>
+    <p>On a Linux machine that has the QNX SDP 8.0 and QEMU. The third command builds the two programs and two QNX 8.0 disks, starts both machines with one virtual link between them, and leaves you at brain's prompt.</p>
 <pre class="cmd">git clone https://github.com/markmdev/slashnet &amp;&amp; cd slashnet
 source ~/qnx800/qnxsdp-env.sh          <span class="c"># wherever your SDP is</span>
 demo/two-machines</pre>
-    <p class="quiet">Every number on this page comes from this repository's own tests: <code>tests/lat</code> and <code>tests/hog</code> for the priority times, <code>tests/hold</code> for the pulled cable, <code>compat/run</code> for the programs. The <a href="https://github.com/markmdev/slashnet#readme">README</a> has the commands and the full record.</p>
+    <p class="quiet">Every number on this page comes from this repository's own tests: <code>tests/lat</code> and <code>tests/hog</code> for the priority times, <code>tests/hold</code> for the cut link, <code>compat/run</code> for the programs. The <a href="https://github.com/markmdev/slashnet#readme">README</a> has the commands and the full record.</p>
   </div>
 </section>
 

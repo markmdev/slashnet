@@ -159,7 +159,7 @@ pre.cmd .c { color: var(--faint); }
 .outcomes li:first-child { border-top-color: var(--ink); }
 .outcomes li b { display: block; margin-bottom: 2px; color: var(--ink); font-size: 15.5px; }
 
-/* The cable pulled: three stretches of time, to scale */
+/* The link cut: three stretches of time, to scale */
 .timeline { display: grid; grid-template-columns: 3fr 5fr 3fr; border: 2px solid var(--ink); border-radius: 6px; background: var(--sheet); overflow: hidden; }
 .timeline li { padding: 14px 16px 16px; font-size: 14px; line-height: 1.42; color: var(--soft); }
 .timeline li + li { border-left: 2px solid var(--ink); }
