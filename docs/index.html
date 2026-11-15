@@ -19,6 +19,7 @@
   <nav>
     <a href="#call">A call's path</a>
     <a href="#priority">Priority</a>
+    <a href="#cost">Cost</a>
     <a href="#programs">Programs</a>
     <a href="#keys">Keys</a>
     <a href="#link">Link cut</a>
@@ -158,8 +159,37 @@ par=none bits=8 stopb=1 baud=57600 rows=0,0</pre>
   </div>
 </section>
 
+<section class="part" id="cost">
+  <h2><span>03</span>What a call across the link costs</h2>
+  <div>
+    <p>A call that crosses to arm takes about 0.8 ms more than the same call made on arm itself. This is the plain cost, with arm idle and nothing else on the link.</p>
+
+    <div class="scale cost" id="fig-cost">
+      <div class="run across">
+        <span><b>From brain</b><code>/net/arm/dev/sersensor1</code></span>
+        <div class="bar"><i></i><strong>0.82 ms</strong></div>
+      </div>
+      <div class="run home">
+        <span><b>On arm itself</b><code>/dev/sersensor1</code></span>
+        <div class="bar"><i></i><strong>0.03 ms</strong></div>
+      </div>
+      <p>The middle call of one million. Both bars are drawn to one scale.</p>
+    </div>
+
+    <table class="devices">
+      <thead><tr><th>One million calls, one straight after another</th><th>From brain</th><th>On arm itself</th></tr></thead>
+      <tbody>
+        <tr><td>The middle call</td><td>0.82 ms</td><td>0.03 ms</td></tr>
+        <tr><td>99 calls in 100 within</td><td>1.16 ms</td><td>0.07 to 0.09 ms</td></tr>
+        <tr><td>The slowest call</td><td>3.79 ms</td><td>1.76 to 1.85 ms</td></tr>
+      </tbody>
+    </table>
+    <p class="quiet">Device-control calls on the sensor's device at priority 30, on 15 November 2026, with each program under its own security policy type. None of the million calls from brain took 10 ms. The run on arm was made three times, and the run from brain once. The priority test above sends one call every 2 ms, and its middle call is 0.6 to 0.7 ms.</p>
+  </div>
+</section>
+
 <section class="part" id="programs">
-  <h2><span>03</span>Every program in the image, tried</h2>
+  <h2><span>04</span>Every program in the image, tried</h2>
   <div>
     <p>One command tries each program a QNX 8.0 machine ships: once on a folder of files on its own machine, once on a copy on the other machine, under <code>/net</code>. A program works when both runs print the same and end with the same status.</p>
 <!-- table:start (docs/update-table writes this part from the README's table) -->
@@ -386,7 +416,7 @@ par=none bits=8 stopb=1 baud=57600 rows=0,0</pre>
 </section>
 
 <section class="part" id="keys">
-  <h2><span>04</span>The machine that owns the devices decides</h2>
+  <h2><span>05</span>The machine that owns the devices decides</h2>
   <div>
     <p>Arm has a keys file. For each key it says the paths the key may open, read-only or read-write, and the one user those calls run as. What the other machine says about its caller is ignored, apart from the priority.</p>
     <div class="two">
@@ -412,7 +442,7 @@ key brain
 </section>
 
 <section class="part" id="link">
-  <h2><span>05</span>The link cut while three programs hold arm's files</h2>
+  <h2><span>06</span>The link cut while three programs hold arm's files</h2>
   <div>
     <p>The two machines are emulated, so no cable is pulled: the network link between them is cut for 8 seconds. On brain, one program reads a file on arm every half second, <code>cat</code> waits on arm's serial port, and one waits in <code>poll()</code>.</p>
     <ol class="timeline" id="fig-link">
@@ -425,7 +455,7 @@ key brain
 </section>
 
 <section class="part" id="nfs">
-  <h2><span>06</span>The same port through the network file system</h2>
+  <h2><span>07</span>The same port through the network file system</h2>
   <div>
     <p>QNX 8.0's own network file system carries files, not device commands. Arm's <code>/dev</code> was put on brain both ways, mounted with the network file system and under <code>/net/arm</code>, and the same things were tried through each.</p>
     <table class="versus">
@@ -443,7 +473,7 @@ key brain
 </section>
 
 <section class="part" id="gaps">
-  <h2><span>07</span>What it doesn't do</h2>
+  <h2><span>08</span>What it doesn't do</h2>
   <div>
     <ul class="gaps">
       <li><code>mount</code> doesn't work on a disk under <code>/net</code>. A file system is mounted by the driver of the disk it is on.</li>
@@ -457,7 +487,7 @@ key brain
 </section>
 
 <section class="part" id="run">
-  <h2><span>08</span>Run it: three commands</h2>
+  <h2><span>09</span>Run it: three commands</h2>
   <div>
     <p>On a Linux machine that has the QNX SDP 8.0 and QEMU. The third command builds the two programs and two QNX 8.0 disks, starts both machines with one virtual link between them, and leaves you at brain's prompt.</p>
 <pre class="cmd">git clone https://github.com/markmdev/slashnet &amp;&amp; cd slashnet

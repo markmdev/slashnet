@@ -116,6 +116,10 @@ small { font-size: inherit; }
 .scale .with .bar i { width: 3px; border: 0; background: var(--wire); }
 .scale .with .bar strong { color: var(--wire); }
 .scale .with .bar strong small { color: var(--wire-deep); }
+.scale.cost .run { grid-template-columns: 14.5em minmax(0, 1fr); }
+.scale .across .bar i { width: calc(100% - 13.5em); border: 0; background: var(--wire); }
+.scale .across .bar strong { color: var(--wire); }
+.scale .home .bar i { width: calc((100% - 13.5em) * 0.0366); border: 0; background: var(--ink); }
 .scale > p { font: 400 12.5px/1.4 var(--mono); color: var(--soft); }
 .why { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; }
 .why figure { padding: 16px 18px 12px; border: 1.5px solid var(--ink); border-radius: 6px; background: var(--sheet); }
@@ -210,8 +214,9 @@ footer { display: flex; flex-wrap: wrap; gap: 6px 28px; padding: 22px var(--gutt
   .figures > div + div { padding-left: 0; border-left: 0; border-top: 1.5px solid var(--rule); }
   .figures p { margin-top: 0; }
   .steps { grid-template-columns: 1fr 1fr; }
-  .scale .run { grid-template-columns: 1fr; }
-  .scale .without .bar i { width: calc(100% - 9.5em); }
+  .scale .run, .scale.cost .run { grid-template-columns: 1fr; }
+  .scale .without .bar i, .scale .across .bar i { width: calc(100% - 9.5em); }
+  .scale .home .bar i { width: calc((100% - 9.5em) * 0.0366); }
   .two, .gaps { grid-template-columns: 1fr; }
   .timeline { grid-template-columns: 1fr; }
   .timeline li + li { border-left: 0; border-top: 2px solid var(--ink); }
