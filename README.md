@@ -33,7 +33,7 @@ This file is on arm's disk.
 reachable: yes
 last answered: 2026-11-15 10:00:30
 sessions so far: 1
-connections: 3, 2 of them idle
+connections: 4, 3 of them idle
 open files: 0
 calls: 30, with no answer: 0
 ```
@@ -59,7 +59,7 @@ cat: /net/arm/data/shared/hello: No route to host
 
 Bring it back (`ifconfig vtnet0 up`) and the next open works.
 
-QNX 8.0's kernel doesn't start on the newest Intel processors as QEMU passes them through, so the demo asks QEMU for an older model. `CPU=host demo/two-machines` uses yours as it is.
+The demo asks QEMU for the processor model `Icelake-Server` rather than passing yours through. Where this was made, an Intel Xeon 6975P-C under QEMU 8.2.2 with KVM, QNX 8.0.0's kernel stops with `Shutdown[0] S/C/F=8/1/8` before it prints anything else when QEMU runs with `-cpu host`, and starts with `-cpu Icelake-Server`. `CPU=host demo/two-machines` uses yours as it is.
 
 ## On your own machines
 
@@ -265,10 +265,10 @@ Two QNX 8.0 machines in QEMU, brain (the user) and arm (the owner), both program
 |---|---|---|---|
 | At priority 10, no `-c`: every request runs at 10 | 15 | 8.0 s | 15.7 |
 | | 25 | 8.0 s | 15.8 |
-| At priority 40, no `-c`: every request runs at 40 | 15 | 2.4 to 2.5 ms | 11.6 to 11.9 |
-| | 25 | 2.5 to 3.5 ms | 12.3 to 12.4 |
-| With `-c 40`: every request runs at its caller's priority | 15 | 2.5 to 4.5 ms | 15.1 to 15.2 |
-| | 25 | 2.4 to 2.6 ms | 15.2 to 15.4 |
+| At priority 40, no `-c`: every request runs at 40 | 15 | 2.5 to 2.7 ms | 11.6 to 11.8 |
+| | 25 | 2.4 to 2.8 ms | 12.4 |
+| With `-c 40`: every request runs at its caller's priority | 15 | 2.4 to 2.7 ms | 15.1 to 15.2 |
+| | 25 | 2.5 to 3.7 ms | 15.2 to 15.3 |
 
 On the two machines, one case is:
 
@@ -278,9 +278,28 @@ brain# on -p 5 sh -c 'while :; do cp /data/big /net/arm/data/shared/big.copy; do
 brain# lat -P 30 -n 5000 -t /net/arm/dev/sersensor1    5,000 calls at priority 30, one every 2 ms
 ```
 
-Set low, the urgent call waits out arm's whole busy period. Set high, it gets through, and so does brain's priority-5 copy, which takes a quarter of the processor time from arm's own work. Carried, the urgent call gets through and the copy waits its turn: arm's work gives up 0.4 to 0.7 of its 15.8 processor-seconds, and about 4,000 urgent calls are answered in those 8 seconds. With arm idle the worst call was 2.4 to 2.8 ms, and the middle call takes 0.5 to 0.6 ms in every run of every case. No run lost the link.
+Set low, the urgent call waits out arm's whole busy period. Set high, it gets through, and so does brain's priority-5 copy, which takes a quarter of the processor time from arm's own work. Carried, the urgent call gets through and the copy waits its turn: arm's work gives up 0.5 to 0.7 of its 15.8 processor-seconds, and about 4,000 urgent calls are answered in those 8 seconds. With arm idle the worst call was 2.5 ms, and the middle call takes 0.5 to 0.6 ms in every run of every case. No run lost the link.
 
-LONGRUN
+**One long run under load**, with `-c 40`: one million of the same calls, one straight after another, for ten minutes. brain's priority-5 copy runs throughout, and arm's two processors are busy with arm's own work again and again: 8 seconds at priority 15, 4 seconds idle, 8 seconds at priority 25, 4 seconds idle, 48 busy periods in all.
+
+| Of the million calls | |
+|---|---|
+| Middle call | 0.56 ms |
+| 99 in 100 within | 0.75 ms |
+| 999 in 1,000 within | 0.89 ms |
+| 9,999 in 10,000 within | 2.44 ms |
+| 99,999 in 100,000 within | 2.76 ms |
+| Slowest | 3.94 ms |
+
+140,741 calls took up to 0.5 ms, 858,615 from 0.5 to 1 ms, 135 from 1 to 2 ms, 509 from 2 to 5 ms, and none longer. The link was never declared dead, and 250 copies of the 20 MB file arrived meanwhile, the last with the same checksum as the file.
+
+The first run of this kind is what found the hold-up at the end of an answer, described under [Carried priority](#carried-priority): one call of its million took 8.0 s. To be sure of the cause it was made more likely, with busy periods of 1 second, 0.3 seconds apart, and four priority-5 copiers: of 400,000 calls across 182 busy periods, 6 waited a whole busy period. With the end of each answer sent at the waiting priority, the same run across 178 busy periods had none, and its slowest call took 3.6 ms.
+
+```
+arm#   while :; do hog 8 15 2; sleep 4; hog 8 25 2; sleep 4; done &
+brain# on -p 5 sh -c 'while :; do cp /data/big /net/arm/data/shared/big.copy; done' &
+brain# lat -P 30 -n 1000000 -i 0 -d -t /net/arm/dev/sersensor1
+```
 
 **The machines.** brain and arm are QEMU 8.2.2 guests with hardware virtualisation (KVM), two processors and 1 GB each, both on one AWS c8i.2xlarge host: an Intel Xeon 6975P-C with 8 virtual processors. The guests share that host with each other, so a worst case here is not a bound for real hardware, where it wants measuring again.
 
@@ -312,7 +331,12 @@ So a call across the link costs about 0.8 ms more than the same call at home, on
 
 arm logged that brain stopped answering in the same second as brain did, and closed the three files.
 
-**A caller's own time limit**, on 15 November, in the same setup (`tests/timeout`). With arm's link cut, 20 reads of the sensor with a 10 ms limit each came back after TIMEOUT, with `EINTR`. With the link up and delayed by 30 ms each way, give or take 25 ms, a read with a 40 ms limit runs into its limit most times while its bytes are on their way back: LATE
+**A caller's own time limit**, on 15 November, in the same setup (`tests/timeout`). With arm's link cut, four reads of arm's serial port with a 10 ms limit each came back after 10.8 to 11.1 ms, with `EINTR`. Then with the link up and every packet to arm held back 5 to 55 ms, so that a read with a 40 ms limit often runs out while its answer is on the way:
+
+| With a 40 ms limit on each read | Result |
+|---|---|
+| A file on arm, 1,500 reads of 256 bytes | 1,309 ran into the limit, the slowest back after 41.3 ms. The 48,896 bytes the others read are the file's first 48,896 bytes. |
+| The sensor, 500 reads | 472 ran into the limit, the slowest back after 41.2 ms. 88 readings arrived, numbers 5219 to 5306 in order, none missing and none cut. |
 
 **Against QNX's network file system**, on 14 November, for the results page's comparison. An image made by mkqnximage has the client, `fs-nfs3`, and no server. arm's server was `nfsd` and `rpcbind` as they come in the SDP, under `target/qnx/x86_64/usr/sbin`, with `librpc.so.2` and `etc/netconfig` from the same tree, copied onto arm and started by hand with `/dev` in `/etc/exports`. brain mounted it with `fs-nfs3`.
 
