@@ -112,14 +112,13 @@ struct link *link_open(void *setup, int sock, int server, int seconds)
             if (r != SSL_ERROR_WANT_READ && r != SSL_ERROR_WANT_WRITE) { err = EACCES; break; }
             clock_gettime(CLOCK_MONOTONIC, &now);
             ms = (long)(end.tv_sec - now.tv_sec) * 1000 + (end.tv_nsec - now.tv_nsec) / 1000000;
-            if (ms <= 0) { err = ETIMEDOUT; break; }
+            if (seconds && ms <= 0) { err = ETIMEDOUT; break; }
             if (r == SSL_ERROR_WANT_WRITE) p.events = POLLOUT;
-            poll(&p, 1, (int)ms);
+            poll(&p, 1, seconds ? (int)ms : -1);
         }
     }
     if (l && l->ssl) SSL_free(l->ssl);
     free(l);
-    close(sock);
     errno = err;
     return NULL;
 }

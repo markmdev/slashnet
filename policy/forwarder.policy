@@ -48,4 +48,7 @@ allow slashnet_fwd_t__run self:ability {
 #     spawn_setuid:1001
 #     spawn_setgid:1001
 #     gain_priv:pathspace,public_channel,channel_connect,settypeid
+#     signal:15
 # };
+# signal:15 lets it stop the program again, which runs as another user: `slashnet stop`, and `slashnet start` when
+# one is already running, send SIGTERM.

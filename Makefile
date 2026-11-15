@@ -3,7 +3,7 @@ ARCH ?= x86_64
 CC = qcc -Vgcc_nto$(ARCH)
 CFLAGS = -O2 -Wall -Wextra
 OUT = build/$(ARCH)
-TESTS = serial_devctl wait_data lat hog name_srv name_cli hold many
+TESTS = serial_devctl wait_data lat hog name_srv name_cli hold many timeout
 
 all: $(OUT)/fwd $(OUT)/srv $(OUT)/devc-sensor $(TESTS:%=$(OUT)/tests/%)
 

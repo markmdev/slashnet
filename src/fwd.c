@@ -49,7 +49,8 @@ struct ocb;
 
 /* One connection of the session that carries requests, one at a time. */
 struct conn {
-    struct link *link;
+    int sock;
+    struct link *link;              /* once the other machine has proven its key on it */
     unsigned session;
     struct conn *next, *prev;
 };
@@ -61,15 +62,28 @@ struct file {
     int users;                      /* the program's own handle on it, and the memory manager's when the file is mapped */
 };
 
+/* A call on an open file, from when its caller's message is taken until that caller has its answer. */
+struct flight {
+    int64_t rcvid;
+    uint32_t request;
+    int sent, gave_up;              /* it went to the other machine; its caller stopped waiting for it */
+    struct flight *next;
+};
+
 struct ocb {
     struct file *file;
     pthread_mutex_t lock;
-    struct { int64_t rcvid; uint32_t request; } flight[FLIGHTS];
+    struct flight *flights;
+    int unsettled;                  /* calls their callers gave up on that the other machine hasn't answered yet */
+    pthread_cond_t settled;
+    char *late;                     /* what a read brought back after its caller gave up: the next read's first bytes */
+    size_t late_len;
     iofunc_notify_t notify[3];
     pthread_mutex_t watch_lock;     /* one thread at a time starts or stops the watcher */
     pthread_t watcher;
     int watching;
     struct conn *watch_conn;
+    uint32_t watch_prio;            /* the highest priority among the callers it waits for */
 };
 
 static const char *name, *host;
@@ -89,6 +103,7 @@ static struct link *first_link;     /* its first connection, which only tells us
 static struct conn *conns;          /* its connections that carry requests, in use or not */
 static struct conn *idle[IDLE];
 static int nidle;
+static pthread_cond_t wanted = PTHREAD_COND_INITIALIZER;   /* the session has no connection ready */
 static int files;                   /* files open in it */
 static uint32_t next_request;
 static struct { int64_t rcvid; uint32_t request; unsigned session; } opening[FLIGHTS];   /* requests on paths still waiting */
@@ -100,24 +115,34 @@ static const char *key_name;
 static iofunc_attr_t away_attr;     /* how /net/<name> itself looks while its machine can't be reached */
 static resmgr_io_funcs_t away_funcs;
 
-/* A new connection to the other machine. NULL with errno: connect()'s own when it can't be reached, EACCES when it won't take our key. */
-static struct link *dial(void)
+/* A new TCP connection to the other machine's server. -1 with connect()'s own errno when it can't be reached in time. */
+static int reach(void)
 {
     struct pollfd p = { .events = POLLOUT };
     socklen_t len = sizeof(int);
     int one = 1, err = 0;
     int s = socket(AF_INET, SOCK_STREAM, 0);
 
-    if (s == -1) return NULL;
+    if (s == -1) return -1;
     p.fd = s;
     fcntl(s, F_SETFL, O_NONBLOCK);
     if (connect(s, (struct sockaddr *)&server, sizeof server) == -1 && errno != EINPROGRESS) err = errno;
     else if (poll(&p, 1, patience * 1000) != 1) err = ETIMEDOUT;
     else getsockopt(s, SOL_SOCKET, SO_ERROR, &err, &len);
-    if (err) { close(s); errno = err; return NULL; }
+    if (err) { close(s); errno = err; return -1; }
     fcntl(s, F_SETFL, 0);
     setsockopt(s, IPPROTO_TCP, TCP_NODELAY, &one, sizeof one);
-    return link_open(setup, s, 0, patience);
+    return s;
+}
+
+/* The priority this thread runs at now: its caller's, while it handles a caller's message or pulse. */
+static uint32_t prio_now(void)
+{
+    struct sched_param p;
+    int policy;
+
+    pthread_getschedparam(pthread_self(), &policy, &p);
+    return (uint32_t)p.sched_curpriority;
 }
 
 /* One request and its answer on one connection. *data is malloc'd when the answer carries bytes. */
@@ -159,7 +184,7 @@ static void lost(unsigned session, const char *why)
     n = files;
     /* Every call still waiting on the other machine comes back now, and its caller gets ESTALE. */
     shutdown(link_sock(first_link), SHUT_RDWR);
-    for (c = conns; c; c = c->next) shutdown(link_sock(c->link), SHUT_RDWR);
+    for (c = conns; c; c = c->next) shutdown(c->sock, SHUT_RDWR);
     while (nidle) {
         c = idle[--nidle];
         unlist(c);
@@ -194,7 +219,7 @@ static unsigned session_now(void)
     pthread_attr_t attr;
     pthread_t t;
     unsigned session;
-    int err = 0;
+    int err = 0, s;
 
     pthread_mutex_lock(&starting);
     pthread_mutex_lock(&lock);
@@ -202,7 +227,8 @@ static unsigned session_now(void)
     pthread_mutex_unlock(&lock);
     if (session) { pthread_mutex_unlock(&starting); return session; }
 
-    if (!(l = dial())) err = errno;
+    if ((s = reach()) == -1) err = errno;
+    else if (!(l = link_open(setup, s, 0, patience))) { err = errno; close(s); }
     else if (greet(l, &f)) err = EHOSTDOWN;
     else if (!(m = malloc(sizeof *m))) err = ENOMEM;
     if (err) {
@@ -225,6 +251,7 @@ static unsigned session_now(void)
     heard = time(NULL);
     m->session = session = ++sessions;
     m->link = l;
+    pthread_cond_signal(&wanted);
     pthread_mutex_unlock(&lock);
     say(SLOG2_INFO, "/net/%s: %s %s", name, host, session > 1 || trouble ? "answers again" : "answers");
     trouble = 0;
@@ -236,42 +263,59 @@ static unsigned session_now(void)
     return session;
 }
 
+/*
+ * One more connection of the session, with the key proven on it. The other machine does that much at its server's own
+ * priority, because no caller's priority counts there before the key is proven. So it can take as long as that
+ * machine's other work lets it, and it is tried again for as long as the session stands: only the session's first
+ * connection says that the machine is gone. NULL when the session is over.
+ */
+static struct conn *join(unsigned session)
+{
+    for (;;) {
+        struct frame f = { .kind = F_JOIN };
+        struct conn *c;
+        int ours;
+
+        pthread_mutex_lock(&lock);
+        ours = alive && session == sessions;
+        pthread_mutex_unlock(&lock);
+        if (!ours || !(c = calloc(1, sizeof *c))) return NULL;
+        c->session = session;
+        if ((c->sock = reach()) != -1) {
+            pthread_mutex_lock(&lock);
+            if ((ours = alive && session == sessions)) {
+                f.token = session_token;
+                c->next = conns;
+                if (conns) conns->prev = c;
+                conns = c;
+            }
+            pthread_mutex_unlock(&lock);
+            if (ours) {
+                if ((c->link = link_open(setup, c->sock, 0, 0)) && !greet(c->link, &f)) return c;
+                pthread_mutex_lock(&lock);
+                unlist(c);
+                pthread_mutex_unlock(&lock);
+            }
+            if (c->link) link_close(c->link);
+            else close(c->sock);
+        }
+        free(c);
+        usleep(100000);
+    }
+}
+
 /* A connection of this session that nobody else is using: one kept ready, or a new one. NULL when the session is over. */
 static struct conn *borrow(unsigned session)
 {
-    struct frame f = { .kind = F_JOIN };
     struct conn *c = NULL;
-    struct link *l;
 
     pthread_mutex_lock(&lock);
-    if (alive && session == sessions) {
-        if (nidle) c = idle[--nidle];
-        f.token = session_token;
-    } else session = 0;
+    if (alive && session == sessions && nidle) {
+        c = idle[--nidle];
+        if (!nidle) pthread_cond_signal(&wanted);
+    }
     pthread_mutex_unlock(&lock);
-    if (c || !session) return c;
-
-    if (!(l = dial()) || greet(l, &f)) {
-        link_close(l);
-        lost(session, "a new connection got no answer");
-        return NULL;
-    }
-    if ((c = calloc(1, sizeof *c))) {
-        c->link = l;
-        c->session = session;
-        pthread_mutex_lock(&lock);
-        if (alive && session == sessions) {
-            c->next = conns;
-            if (conns) conns->prev = c;
-            conns = c;
-            pthread_mutex_unlock(&lock);
-            return c;
-        }
-        pthread_mutex_unlock(&lock);
-        free(c);
-    }
-    link_close(l);
-    return NULL;
+    return c ? c : join(session);
 }
 
 static void give_back(struct conn *c, int broken)
@@ -288,6 +332,25 @@ static void give_back(struct conn *c, int broken)
     free(c);
 }
 
+/* Keeps one proven connection ready ahead of need, so a call that needs one more than are open doesn't wait while the
+   other machine proves a new one. */
+static void *stock(void *arg)
+{
+    (void)arg;
+    for (;;) {
+        struct conn *c;
+        unsigned session;
+
+        pthread_mutex_lock(&lock);
+        while (!alive || nidle) pthread_cond_wait(&wanted, &lock);
+        session = sessions;
+        pthread_mutex_unlock(&lock);
+        if ((c = join(session))) give_back(c, 0);
+        else usleep(100000);
+    }
+    return NULL;
+}
+
 /* For the status file: one more request sent, and whether its answer came. */
 static void count(int failed)
 {
@@ -298,33 +361,140 @@ static void count(int failed)
     pthread_mutex_unlock(&lock);
 }
 
-/* One request on an open file and its answer. Returns the errno for the caller; *reply is malloc'd when the answer carries bytes. */
+static void ocb_free(struct ocb *o)
+{
+    pthread_cond_destroy(&o->settled);
+    pthread_mutex_destroy(&o->watch_lock);
+    pthread_mutex_destroy(&o->lock);
+    free(o->late);
+    free(o);
+}
+
+/* A read of the file from where it stands: not one that names its own place in the file, and not part of a combined message. */
+static int plain_read(const void *msg, uint32_t len)
+{
+    const struct _io_read *r = msg;
+    return len >= sizeof *r && (r->type == _IO_READ || r->type == _IO_READ64) && !(r->combine_len & _IO_COMBINE_FLAG)
+        && (r->xtype & _IO_XTYPE_MASK) == _IO_XTYPE_NONE;
+}
+
+/*
+ * A file is put back where it stood before a read nobody took. 1 when it could be, 0 when it is not a file that
+ * can be moved (a serial port, a pipe), -1 when the connection is gone.
+ */
+static int unread(struct conn *c, struct ocb *o, uint32_t prio, uint32_t n)
+{
+    struct _io_lseek back = { .type = _IO_LSEEK, .combine_len = sizeof back, .whence = SEEK_CUR, .offset = (uint64_t)-(int64_t)n };
+    struct frame f = { .kind = F_MSG, .token = o->file->token, .len = sizeof back, .cap = sizeof(uint64_t), .prio = prio };
+
+    pthread_mutex_lock(&lock);
+    f.request = ++next_request;
+    pthread_mutex_unlock(&lock);
+    if (exchange(c->link, &f, &back, NULL)) return -1;
+    return !f.error;
+}
+
+static void landed(struct ocb *o, struct flight *fl)
+{
+    struct flight **p;
+
+    for (p = &o->flights; *p != fl; p = &(*p)->next);
+    *p = fl->next;
+}
+
+/*
+ * One request on an open file and its answer. Returns the errno for the caller; *reply is malloc'd when the answer
+ * carries bytes. Returns _RESMGR_NOREPLY when the caller was answered already: it gave up waiting (its own time
+ * limit, or a signal; see fwd_unblock()), or an earlier read's kept bytes were its answer.
+ */
 static int call(resmgr_context_t *ctp, struct ocb *o, struct frame *f, const void *payload, void **reply)
 {
-    struct conn *c;
-    int slot = -1, i, failed;
+    unsigned session = o->file->session;
+    struct flight me = { .rcvid = ctp ? ctp->rcvid : 0 };
+    uint32_t len = f->len, prio = f->prio;
+    struct conn *c = NULL;
+    struct _msg_info info;
+    int failed = 0, answered = 0, stands;
 
     if (reply) *reply = NULL;
-    if (!(c = borrow(o->file->session))) return ESTALE;
     f->token = o->file->token;
     /* Numbered across all files: the memory manager's handle on a file shares its token with the program's own. */
     pthread_mutex_lock(&lock);
-    f->request = ++next_request;
+    f->request = me.request = ++next_request;
     pthread_mutex_unlock(&lock);
-    pthread_mutex_lock(&o->lock);
-    for (i = 0; ctp && i < FLIGHTS; i++)
-        if (!o->flight[i].rcvid) { o->flight[i].rcvid = ctp->rcvid; o->flight[i].request = f->request; slot = i; break; }
-    pthread_mutex_unlock(&o->lock);
-
-    failed = exchange(c->link, f, payload, reply);
-    count(failed);
 
     pthread_mutex_lock(&o->lock);
-    if (slot != -1) o->flight[slot].rcvid = 0;
+    if (ctp) {
+        me.next = o->flights;
+        o->flights = &me;
+        /* A caller that gave up before this call was listed: its pulse found nothing to stop. */
+        if (MsgInfo(ctp->rcvid, &info) != -1 && (info.flags & _NTO_MI_UNBLOCK_REQ)) {
+            MsgError(ctp->rcvid, EINTR);
+            me.gave_up = 1;
+        }
+        /* A call its caller gave up on, not yet answered by the other machine, comes first: a read's bytes must not
+           overtake it. This one waits for it, and its own caller can give up meanwhile. */
+        while (o->unsettled && !me.gave_up) pthread_cond_wait(&o->settled, &o->lock);
+        pthread_mutex_lock(&lock);
+        stands = alive && session == sessions;
+        pthread_mutex_unlock(&lock);
+        /* Bytes kept from a session that is over are not this file's any more. */
+        if (!stands) { free(o->late); o->late = NULL; o->late_len = 0; }
+        if (!me.gave_up && o->late && plain_read(payload, len)) {
+            /* What an earlier read brought back after its caller had given up is this read's answer. */
+            const struct _io_read64 *r = payload;
+            size_t n = (r->type == _IO_READ64 && r->nbytes_hi) || r->nbytes > o->late_len ? o->late_len : r->nbytes;
+
+            MsgReply(ctp->rcvid, (long)n, o->late, n);
+            o->late_len -= n;
+            if (o->late_len) memmove(o->late, o->late + n, o->late_len);
+            else { free(o->late); o->late = NULL; }
+            answered = 1;
+        }
+    }
+    me.sent = !me.gave_up && !answered;
+    if (ctp && !me.sent) landed(o, &me);
     pthread_mutex_unlock(&o->lock);
-    give_back(c, failed);
-    if (failed) { lost(o->file->session, "a call got no answer"); return ESTALE; }
-    return (int)f->error;
+
+    if (me.sent) {
+        if ((c = borrow(session))) {
+            failed = exchange(c->link, f, payload, reply);
+            count(failed);
+        }
+        pthread_mutex_lock(&o->lock);
+        if (me.gave_up) {
+            /* Bytes came back for a caller that is gone. A file is put back where it stood; what a device handed over
+               can't be put back, so it is kept and is the file's next read. The calls behind this one wait meanwhile. */
+            if (c && !failed && !f->error && f->len && reply && plain_read(payload, len)) {
+                int moved;
+
+                pthread_mutex_unlock(&o->lock);
+                if ((moved = unread(c, o, prio, f->len)) == -1) failed = 1;
+                pthread_mutex_lock(&o->lock);
+                if (!moved) {
+                    char *all = realloc(o->late, o->late_len + f->len);
+                    if (all) {
+                        memcpy(all + o->late_len, *reply, f->len);
+                        o->late = all;
+                        o->late_len += f->len;
+                        iofunc_notify_trigger(o->notify, 1, IOFUNC_NOTIFY_INPUT);
+                    }
+                }
+            }
+            o->unsettled--;
+            pthread_cond_broadcast(&o->settled);
+        }
+        /* Off the list in the step that decided it: a caller that gives up from here on gets the answer that came. */
+        if (ctp) landed(o, &me);
+        pthread_mutex_unlock(&o->lock);
+        if (c) give_back(c, failed);
+        if (failed) lost(session, "a call got no answer");
+    }
+    if (me.gave_up || answered) {
+        if (reply) { free(*reply); *reply = NULL; }
+        return _RESMGR_NOREPLY;
+    }
+    return !c || failed ? ESTALE : (int)f->error;
 }
 
 /*
@@ -380,9 +550,9 @@ static int path_call(resmgr_context_t *ctp, const struct _io_connect *in, const 
     return (int)f->error;
 }
 
-static int remote_poll(struct ocb *o, struct link *s, short events, uint32_t timeout, short *revents)
+static int remote_poll(struct ocb *o, struct link *s, short events, uint32_t timeout, uint32_t prio, short *revents)
 {
-    struct frame f = { .kind = F_POLL, .token = o->file->token, .arg = (uint32_t)events, .cap = timeout };
+    struct frame f = { .kind = F_POLL, .token = o->file->token, .arg = (uint32_t)events, .cap = timeout, .prio = prio };
 
     if (exchange(s, &f, NULL, NULL)) return EIO;
     if (f.error) return (int)f.error;
@@ -429,11 +599,11 @@ static void *watch(void *arg)
         int trig;
 
         pthread_mutex_lock(&o->lock);
-        events = armed_events(o);
+        if (!(events = armed_events(o))) o->watch_prio = 0;
         pthread_mutex_unlock(&o->lock);
         if (!events) break;
         /* When the wait can't go on, everyone waiting is woken: their next call tells them why. */
-        if (remote_poll(o, o->watch_conn->link, events, FOREVER, &revents) != EOK) trig = ~0;
+        if (remote_poll(o, o->watch_conn->link, events, FOREVER, o->watch_prio, &revents) != EOK) trig = ~0;
         else trig = conditions(revents);
         wake(o, trig);
         if (trig == ~0) break;
@@ -458,13 +628,14 @@ static int fwd_notify(resmgr_context_t *ctp, io_notify_t *msg, struct ocb *o)
     int err, armed = 0, result;
 
     if (!(c = borrow(o->file->session))) return ESTALE;
-    err = remote_poll(o, c->link, POLLIN | POLLRDNORM | POLLOUT | POLLWRNORM | POLLPRI | POLLRDBAND, 0, &revents);
+    err = remote_poll(o, c->link, POLLIN | POLLRDNORM | POLLOUT | POLLWRNORM | POLLPRI | POLLRDBAND, 0, (uint32_t)ctp->info.priority, &revents);
     give_back(c, err == EIO);
     if (err == EIO) { lost(o->file->session, "a call got no answer"); return ESTALE; }
     if (err != EOK) return err;
 
     pthread_mutex_lock(&o->lock);
-    result = iofunc_notify(ctp, msg, o->notify, conditions(revents), NULL, &armed);
+    result = iofunc_notify(ctp, msg, o->notify, conditions(revents) | (o->late ? _NOTIFY_COND_INPUT : 0), NULL, &armed);
+    if (armed && (uint32_t)ctp->info.priority > o->watch_prio) o->watch_prio = (uint32_t)ctp->info.priority;
     pthread_mutex_unlock(&o->lock);
 
     if (armed) {
@@ -494,20 +665,20 @@ static struct ocb *handle_on(struct file *file)
     o->file = file;
     pthread_mutex_init(&o->lock, NULL);
     pthread_mutex_init(&o->watch_lock, NULL);
+    pthread_cond_init(&o->settled, NULL);
     IOFUNC_NOTIFY_INIT(o->notify);
     return o;
 }
 
 static int fwd_close_ocb(resmgr_context_t *ctp, void *reserved, struct ocb *o)
 {
-    struct frame f = { .kind = F_CLOSE };
+    struct frame f = { .kind = F_CLOSE, .prio = (uint32_t)ctp->info.priority };
     int last;
 
     (void)reserved;
     pthread_mutex_lock(&o->watch_lock);
     stop_watcher(o);
     pthread_mutex_unlock(&o->watch_lock);
-    pthread_mutex_destroy(&o->watch_lock);
     pthread_mutex_lock(&o->lock);
     iofunc_notify_remove(ctp, o->notify);
     pthread_mutex_unlock(&o->lock);
@@ -523,8 +694,7 @@ static int fwd_close_ocb(resmgr_context_t *ctp, void *reserved, struct ocb *o)
         }
         free(o->file);
     }
-    pthread_mutex_destroy(&o->lock);
-    free(o);
+    ocb_free(o);
     return EOK;
 }
 
@@ -567,9 +737,7 @@ static int fwd_open(resmgr_context_t *ctp, io_open_t *msg, RESMGR_HANDLE_T *hand
     if (!(file = calloc(1, sizeof *file))) return ENOMEM;
     if (!(o = handle_on(file))) { free(file); return ENOMEM; }
     if ((err = path_call(ctp, &msg->connect, NULL, 0, &f, NULL, &file->session))) {
-        pthread_mutex_destroy(&o->watch_lock);
-        pthread_mutex_destroy(&o->lock);
-        free(o);
+        ocb_free(o);
         free(file);
         pthread_mutex_lock(&lock);
         away = !alive;
@@ -597,7 +765,7 @@ static int fwd_path(resmgr_context_t *ctp, const struct _io_connect *in, const c
 /* The client gave up on an open, or another request on a path, that is still waiting on the other machine. */
 static int fwd_unblock_path(resmgr_context_t *ctp, io_pulse_t *msg, RESMGR_HANDLE_T *handle, void *reserved)
 {
-    struct frame f = { .kind = F_CANCEL };
+    struct frame f = { .kind = F_CANCEL, .prio = prio_now() };
     struct conn *c;
     unsigned session = 0;
     int i;
@@ -671,8 +839,8 @@ static int forward(resmgr_context_t *ctp, struct ocb *o, void *msg, size_t total
     int err = call(ctp, o, &f, msg, &reply);
 
     free(msg);
-    if (err) MsgError(ctp->rcvid, err);
-    else MsgReply(ctp->rcvid, f.status, reply, f.len);
+    if (err == EOK) MsgReply(ctp->rcvid, f.status, reply, f.len);
+    else if (err != _RESMGR_NOREPLY) MsgError(ctp->rcvid, err);
     free(reply);
     return _RESMGR_NOREPLY;
 }
@@ -710,7 +878,7 @@ static int write_in_pieces(resmgr_context_t *ctp, struct ocb *o, size_t total)
         if ((size_t)f.status < n) break;
     }
     free(piece);
-    if (err && !done) return err;
+    if (err == _RESMGR_NOREPLY || (err && !done)) return err;
     MsgReply(ctp->rcvid, (long)done, NULL, 0);
     return _RESMGR_NOREPLY;
 }
@@ -753,19 +921,36 @@ static int fwd_own(message_context_t *ctp, int code, unsigned flags, void *handl
     return 0;
 }
 
-/* The client gave up on a call that is still waiting on the other machine: interrupt it there. */
+/*
+ * The caller gave up on a call that is still waiting on the other machine: its own time limit ran out, or a signal
+ * came. It is answered now, as a driver on this machine would answer it, whatever the link is doing. Then the call
+ * is interrupted on the other machine, and its thread here takes the answer when it comes: see call(). The file's
+ * close handler isn't run while that thread is still inside its own handler, so the file outlives it.
+ */
 static int fwd_unblock(resmgr_context_t *ctp, io_pulse_t *msg, struct ocb *o)
 {
-    struct frame f = { .kind = F_CANCEL, .token = o->file->token };
+    struct frame f = { .kind = F_CANCEL, .token = o->file->token, .prio = prio_now() };
+    unsigned session = o->file->session;
+    struct _msg_info info;
+    struct flight *fl;
     struct conn *c;
-    int i, found = 0;
+    int found = 0, sent = 0;
 
     (void)msg;
+    if (MsgInfo(ctp->rcvid, &info) == -1 || !(info.flags & _NTO_MI_UNBLOCK_REQ)) return _RESMGR_NOREPLY;
     pthread_mutex_lock(&o->lock);
-    for (i = 0; i < FLIGHTS; i++)
-        if (o->flight[i].rcvid == ctp->rcvid) { f.request = o->flight[i].request; found = 1; break; }
+    for (fl = o->flights; fl; fl = fl->next)
+        if (fl->rcvid == ctp->rcvid && !fl->gave_up) {
+            f.request = fl->request;
+            fl->gave_up = found = 1;
+            if ((sent = fl->sent)) o->unsettled++;
+            else pthread_cond_broadcast(&o->settled);
+            break;
+        }
     pthread_mutex_unlock(&o->lock);
-    if (found && (c = borrow(o->file->session))) give_back(c, exchange(c->link, &f, NULL, NULL));
+    if (!found) return _RESMGR_NOREPLY;
+    MsgError(ctp->rcvid, EINTR);
+    if (sent && (c = borrow(session))) give_back(c, exchange(c->link, &f, NULL, NULL));
     return _RESMGR_NOREPLY;
 }
 
@@ -870,6 +1055,7 @@ int main(int argc, char **argv)
     resmgr_attr_t rattr;
     thread_pool_attr_t pool;
     thread_pool_t *tpp;
+    pthread_t keeper;
 
     while ((opt = getopt(argc, argv, "n:a:p:k:t:")) != -1) {
         if (opt == 'n') name = optarg;
@@ -959,6 +1145,7 @@ int main(int argc, char **argv)
     /* The places are taken; the right to take places in the path space isn't needed again. */
     if (rights_give_up((const unsigned[]){ PROCMGR_AID_PATHSPACE }, 1)) { perror("giving up the right to attach paths"); return 1; }
 
+    if (pthread_create(&keeper, NULL, stock, NULL)) { perror("pthread_create"); return 1; }
     /* Says in the log, now rather than at the first open, whether the other machine answers. */
     session_now();
 

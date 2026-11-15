@@ -15,8 +15,9 @@ struct link;
 void *link_setup(const struct key *key, int server);
 
 /*
- * Takes over a connected socket and does the handshake, within so many seconds. NULL with the socket closed when it
- * fails: errno is EACCES when the other side doesn't hold the key, ETIMEDOUT when it didn't finish in time.
+ * Does the handshake on a connected socket, within so many seconds, or with no limit when seconds is 0. NULL when it
+ * fails, and the socket is still the caller's to close: errno is EACCES when the other side doesn't hold the key,
+ * ETIMEDOUT when it didn't finish in time.
  */
 struct link *link_open(void *setup, int sock, int server, int seconds);
 void link_close(struct link *l);

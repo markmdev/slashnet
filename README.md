@@ -33,7 +33,7 @@ This file is on arm's disk.
 reachable: yes
 last answered: 2026-11-15 10:00:30
 sessions so far: 1
-connections: 3, 2 of them idle
+connections: 4, 3 of them idle
 open files: 0
 calls: 30, with no answer: 0
 ```
@@ -59,7 +59,7 @@ cat: /net/arm/data/shared/hello: No route to host
 
 Bring it back (`ifconfig vtnet0 up`) and the next open works.
 
-QNX 8.0's kernel doesn't start on the newest Intel processors as QEMU passes them through, so the demo asks QEMU for an older model. `CPU=host demo/two-machines` uses yours as it is.
+The demo asks QEMU for the processor model `Icelake-Server` rather than passing yours through. Where this was made, an Intel Xeon 6975P-C under QEMU 8.2.2 with KVM, QNX 8.0.0's kernel stops with `Shutdown[0] S/C/F=8/1/8` before it prints anything else when QEMU runs with `-cpu host`, and starts with `-cpu Icelake-Server`. `CPU=host demo/two-machines` uses yours as it is.
 
 ## On your own machines
 
@@ -80,9 +80,11 @@ QNX 8.0's kernel doesn't start on the newest Intel processors as QEMU passes the
    user slashnet                                           neither program runs as root
 
    # on brain, which uses them
-   machine arm 10.0.0.2 7333 /etc/slashnet/brain.key       arm's devices and files appear at /net/arm
+   machine arm 10.77.7.2 7333 /etc/slashnet/brain.key       arm's devices and files appear at /net/arm
    user slashnet
    ```
+
+The highest priority a call may carry stays below the priority the network stack, io-sock, runs at, which is 21 unless its config file says otherwise: [Carried priority](#carried-priority) has the one line that raises it. `slashnet start` says so when the two don't fit.
 
 `slashnet status` on either machine shows every machine it reaches and every key it serves: connections, open files, calls, calls refused. The same text is in the files under `/dev/slashnet/`.
 
@@ -110,16 +112,18 @@ A forwarder holds one session with its server. When the other machine stops answ
 - A new open works as soon as the other machine answers. While it doesn't, an open fails within the same 3 seconds, with the error `connect()` gave: `ETIMEDOUT`, `EHOSTUNREACH`, or `ECONNREFUSED` when the machine is up and its server isn't. A key the server doesn't take is `EACCES`.
 - The owning machine closes the files of a forwarder that went away, so a port or a lock is not held for a machine that is gone.
 
-Both ends learn it from the kernel's own keep-alive on the session's first connection, not from a timer in a thread, so a busy processor on either side is not mistaken for a dead machine.
+Both ends learn it from TCP's keep-alive on the session's first connection, which the network stack, io-sock, answers by itself. No timer in a thread of ours decides it, so a machine busy with its own work is not mistaken for a dead one, as long as that work runs below io-sock's priority: see [Carried priority](#carried-priority).
+
+**A caller's own time limit.** A program that bounds a call itself, with `TimerTimeout()` before a `read()` or a signal that interrupts one, gets its answer when its limit runs out, whatever the link is doing: `EINTR`, which is what QNX's own serial driver answers on the same machine. The forwarder then interrupts the call on the other machine. If that call had already brought bytes back, a file is put back where it stood, and what a device handed over is kept and is its next read, so a reading isn't lost to a limit that ran out as it arrived. With arm's link cut, a read with a 10 ms limit came back after 11 ms; before this was built it came back when the link was declared dead, up to 3 seconds later. An open, and `select()` and `poll()`, still wait for that: see [Known gaps](#known-gaps).
 
 Both programs write what happens to the system log, and to their own stderr. Read it with `slog2info`:
 
 ```
-fwd  /net/arm: lost 10.0.0.2: it stopped answering. Files open there (3) return ESTALE until they are opened again
-fwd  /net/arm: can't reach 10.0.0.2 port 7333: Connection timed out
-fwd  /net/arm: 10.0.0.2 answers again
-srv  brain: 10.0.0.1 stopped answering. Closed the files it had open here (3)
-srv  brain: turned away 10.0.0.9: it doesn't hold this key
+fwd  /net/arm: lost 10.77.7.2: it stopped answering. Files open there (3) return ESTALE until they are opened again
+fwd  /net/arm: can't reach 10.77.7.2 port 7333: Connection timed out
+fwd  /net/arm: 10.77.7.2 answers again
+srv  brain: 10.77.7.1 stopped answering. Closed the files it had open here (3)
+srv  brain: turned away 10.77.7.9: it doesn't hold this key
 ```
 
 ## Who may do what: the owning machine decides
@@ -162,11 +166,11 @@ Neither program needs root. `slashnet start` starts both as the settings file's 
 **Under a QNX security policy.** `policy/forwarder.policy` and `policy/server.policy` are the rules for the two programs, to add to each machine's policy:
 
 ```
-on -T slashnet_fwd_t -u slashnet fwd -n arm -a 10.0.0.2 -k /etc/slashnet/brain.key
+on -T slashnet_fwd_t -u slashnet fwd -n arm -a 10.77.7.2 -k /etc/slashnet/brain.key
 on -T slashnet_srv_t -u slashnet srv -c 40
 ```
 
-Each file ends with the rule that whatever runs `slashnet start` needs, to start a program with that type.
+Each file ends with the rule that whatever runs `slashnet start` and `slashnet stop` needs: to start a program with that type, and to send it the signal that stops it.
 
 - The forwarder may take the places under `/net` that the policy lists. Once it has them it switches itself to a second type that may only talk to the network stack. Which programs may use `/net/<name>` at all is one policy rule for each of their types.
 - The server may become the users the policy lists and no others. Each key's process, once it is the key's user, switches itself to a second type that can't change user again and may reach only the drivers and services the policy lists. So the policy says which drivers a key can reach at all, and the keys file says which paths.
@@ -174,7 +178,7 @@ Each file ends with the rule that whatever runs `slashnet start` needs, to start
 **With no security policy**, give each program the one ability it needs at start; it denies and locks it for itself once it is running:
 
 ```
-on -u slashnet -A nonroot,allow,pathspace fwd -n arm -a 10.0.0.2 -k /etc/slashnet/brain.key
+on -u slashnet -A nonroot,allow,pathspace fwd -n arm -a 10.77.7.2 -k /etc/slashnet/brain.key
 on -u slashnet -A nonroot,allow,setuid:1000 -A nonroot,allow,setgid:1000 srv -c 40
 ```
 
@@ -182,7 +186,21 @@ where 1000 stands for the user and group numbers of the keys' users.
 
 ## Carried priority
 
-Started with `-c <priority>`, the server's threads wait for work at that priority, and each call runs at the priority its caller sent it at, as a local message would. Without it every call runs at the server's own priority.
+Every request that crosses the link carries the priority of the thread that made it: a call on an open file, an open, a `select()` or `poll()`, a close, and the cancel sent when a caller gives up. Started with `-c <priority>`, the server waits for work at that priority and runs each request at the priority it carries, up to that one, as a local message would. Without `-c` every request runs at the server's own priority.
+
+Three things run at a priority no single caller chose:
+
+- **A new connection.** Accepting it and its TLS handshake run at the priority the server itself was started at. A machine that hasn't proven a key gets no more than that. Only once the key is proven does the connection's thread wait at the `-c` priority.
+- **A wait in `select()` or `poll()`** on the other machine runs at the highest priority among the callers waiting on that open file.
+- **The end of an answer.** A connection carries one request after another, from callers of any priority. The server's thread sends the last bytes of each answer, at most 1 KB, back at the `-c` priority, so it is already waiting there when the forwarder has the whole answer and may send the next request. Without this, a thread that had just answered a priority-5 caller could be pushed aside by the machine's own work before it rose again, with an urgent request unread in its socket: one call in a million waited a whole busy period that way, in the long run below, before this was built.
+
+**The network stack sets the limit.** io-sock's threads run at one priority of their own, 21 unless told otherwise (`sysctl -n qnx.priority`), and don't take a caller's. Work on a machine that keeps its processors at 21 or above keeps io-sock from running, so no request gets in, whatever it carries. Tried: with arm's two processors busy at priority 25 and io-sock at 21, the urgent call waited, and after 3 seconds brain declared the link dead. So the rule is: **io-sock runs above the highest priority a call may carry.** The value can't be changed while io-sock runs, so it is set where io-sock starts:
+
+```
+io-sock -o config=/system/etc/io-sock.conf        # the file's one line: qnx.priority="41"
+```
+
+In an image made by mkqnximage that is one line, `#define __IOSOCK_OPTIONS__ -o config=/system/etc/io-sock.conf`, in `local/snippets/definitions.custom`; `demo/two-machines` does it for both machines. `slashnet start` checks the rule and says so when `-c` is not below io-sock's priority. The priority numbers under [Tried](#tried-on-14-and-15-november-2026) are with io-sock at 41 on both machines.
 
 ## The sensor's driver, made with QNX's driver kit
 
@@ -213,7 +231,7 @@ fwd -n name -a address -k key-file [-p port] [-t seconds]
 
 `make` also builds the small test programs, in `build/<arch>/tests/`.
 
-## Tried on 14 November 2026
+## Tried on 14 and 15 November 2026
 
 Two QNX 8.0 machines in QEMU, brain (the user) and arm (the owner), both programs running as an ordinary user under an enforced security policy made from mkqnximage's own plus the two files in `policy/`.
 
@@ -241,7 +259,49 @@ Two QNX 8.0 machines in QEMU, brain (the user) and arm (the owner), both program
 | 32 processes, 50 files of 30,000 bytes each; 100 processes, 20 files of 4,000 bytes each (`tests/many`) | Every byte read back as written. |
 | One `write()` of 20 MB | Arrives whole, in pieces of 8 MB. |
 
-**Priority**, in the same setup: 5,000 small device-control calls from brain at priority 30, one every 2 ms, while a priority-5 program copies 20 MB files to arm through the same forwarder and arm's two processors are busy for 8 seconds at priority 15. Worst call, two runs each: 7.7 s and 7.2 s without `-c`; 3.0 ms and 3.3 ms with `-c 40`. With arm idle the worst was 1.4 ms, and the middle call takes 0.6 ms in every run. The 20 MB file arrives with the same checksum. An open and its close take 1.5 ms. These are emulated machines, so the numbers show the direction, not a bound.
+**Priority**, on 15 November, in the same setup with the sensor's driver below running and io-sock at 41 on both machines. From brain, 5,000 small device-control calls at priority 30 on arm's sensor, one every 2 ms. Meanwhile a priority-5 program on brain copies 20 MB files to arm through the same forwarder, and for 8 of those seconds arm's two processors are busy with arm's own work (`tests/hog`). The table has the worst of the 5,000 calls, and how much processor time arm's own work got in its 8 seconds: alone, with nothing arriving from brain, it gets 15.8 of 16 processor-seconds. Each case was run three times.
+
+| How arm's server is started | arm's own work runs at | Worst urgent call | arm's own work got, of 16 |
+|---|---|---|---|
+| At priority 10, no `-c`: every request runs at 10 | 15 | 8.0 s | 15.7 |
+| | 25 | 8.0 s | 15.8 |
+| At priority 40, no `-c`: every request runs at 40 | 15 | 2.5 to 2.7 ms | 11.6 to 11.8 |
+| | 25 | 2.4 to 2.8 ms | 12.4 |
+| With `-c 40`: every request runs at its caller's priority | 15 | 2.4 to 2.7 ms | 15.1 to 15.2 |
+| | 25 | 2.5 to 3.7 ms | 15.2 to 15.3 |
+
+On the two machines, one case is:
+
+```
+arm#   hog 8 15 2                                      8 seconds of work at priority 15 on 2 threads
+brain# on -p 5 sh -c 'while :; do cp /data/big /net/arm/data/shared/big.copy; done' &
+brain# lat -P 30 -n 5000 -t /net/arm/dev/sersensor1    5,000 calls at priority 30, one every 2 ms
+```
+
+Set low, the urgent call waits out arm's whole busy period. Set high, it gets through, and so does brain's priority-5 copy, which takes a quarter of the processor time from arm's own work. Carried, the urgent call gets through and the copy waits its turn: arm's work gives up 0.5 to 0.7 of its 15.8 processor-seconds, and about 4,000 urgent calls are answered in those 8 seconds. With arm idle the worst call was 2.5 ms, and the middle call takes 0.5 to 0.6 ms in every run of every case. No run lost the link.
+
+**One long run under load**, with `-c 40`: one million of the same calls, one straight after another, for ten minutes. brain's priority-5 copy runs throughout, and arm's two processors are busy with arm's own work again and again: 8 seconds at priority 15, 4 seconds idle, 8 seconds at priority 25, 4 seconds idle, 48 busy periods in all.
+
+| Of the million calls | |
+|---|---|
+| Middle call | 0.56 ms |
+| 99 in 100 within | 0.75 ms |
+| 999 in 1,000 within | 0.89 ms |
+| 9,999 in 10,000 within | 2.44 ms |
+| 99,999 in 100,000 within | 2.76 ms |
+| Slowest | 3.94 ms |
+
+140,741 calls took up to 0.5 ms, 858,615 from 0.5 to 1 ms, 135 from 1 to 2 ms, 509 from 2 to 5 ms, and none longer. The link was never declared dead, and 250 copies of the 20 MB file arrived meanwhile, the last with the same checksum as the file.
+
+The first run of this kind is what found the hold-up at the end of an answer, described under [Carried priority](#carried-priority): one call of its million took 8.0 s. To be sure of the cause it was made more likely, with busy periods of 1 second, 0.3 seconds apart, and four priority-5 copiers: of 400,000 calls across 182 busy periods, 6 waited a whole busy period. With the end of each answer sent at the waiting priority, the same run across 178 busy periods had none, and its slowest call took 3.6 ms.
+
+```
+arm#   while :; do hog 8 15 2; sleep 4; hog 8 25 2; sleep 4; done &
+brain# on -p 5 sh -c 'while :; do cp /data/big /net/arm/data/shared/big.copy; done' &
+brain# lat -P 30 -n 1000000 -i 0 -d -t /net/arm/dev/sersensor1
+```
+
+**The machines.** brain and arm are QEMU 8.2.2 guests with hardware virtualisation (KVM), two processors and 1 GB each, both on one AWS c8i.2xlarge host: an Intel Xeon 6975P-C with 8 virtual processors. The guests share that host with each other, so a worst case here is not a bound for real hardware, where it wants measuring again.
 
 **The sensor's driver**, on 15 November, in the same setup with one more serial port on arm and a stand-in sensor writing a line a second to it. The driver, the server and the forwarder each run as an ordinary user under its own policy type, the driver's from `policy/sensor.policy`.
 
@@ -251,7 +311,6 @@ Two QNX 8.0 machines in QEMU, brain (the user) and arm (the owner), both program
 | `cat /net/arm/dev/sersensor1` | The sensor's lines, one a second. |
 | `stty < /net/arm/dev/sersensor1` | `Type: serial`, 9600 baud, 8 bits, no parity: the settings as `devc-sensor` holds them. |
 | `echo x > /net/arm/dev/sersensor1` | Permission denied. |
-| The priority test above, with its 5,000 calls made on the sensor's device | Worst call, two runs each: 7.2 s and 7.2 s without a carried priority; 3.2 ms and 2.8 ms with `-c 40`. With arm idle the worst was 4.2 ms, and the middle call takes 0.6 to 0.7 ms. |
 
 **The plain delay**, on 15 November, in the same setup with arm idle: one million device-control calls on the sensor's device, one straight after another, at priority 30.
 
@@ -271,6 +330,15 @@ So a call across the link costs about 0.8 ms more than the same call at home, on
 | 8, the link back | The next new open works. The file opened before still returns the error, to the end of the run. |
 
 arm logged that brain stopped answering in the same second as brain did, and closed the three files.
+
+**A caller's own time limit**, on 15 November, in the same setup (`tests/timeout`). With arm's link cut, four reads of arm's serial port with a 10 ms limit each came back after 10.8 to 11.1 ms, with `EINTR`. Then with the link up and every packet to arm held back 5 to 55 ms, so that a read with a 40 ms limit often runs out while its answer is on the way:
+
+| With a 40 ms limit on each read | Result |
+|---|---|
+| A file on arm, 1,500 reads of 256 bytes | 1,309 ran into the limit, the slowest back after 41.3 ms. The 48,896 bytes the others read are the file's first 48,896 bytes. |
+| The sensor, 500 reads | 472 ran into the limit, the slowest back after 41.2 ms. 88 readings arrived, numbers 5219 to 5306 in order, none missing and none cut. |
+
+**Against QNX's network file system**, on 14 November, for the results page's comparison. An image made by mkqnximage has the client, `fs-nfs3`, and no server. arm's server was `nfsd` and `rpcbind` as they come in the SDP, under `target/qnx/x86_64/usr/sbin`, with `librpc.so.2` and `etc/netconfig` from the same tree, copied onto arm and started by hand with `/dev` in `/etc/exports`. brain mounted it with `fs-nfs3`.
 
 ## Every program in the image
 
@@ -502,6 +570,10 @@ On 14 November 2026, on the two emulated machines with no security policy, as ro
 - `stat` of a folder above a key's listed paths shows that folder's real owner, permissions and times.
 - A call that asks a driver to send the caller an event later (`ionotify()` is carried; a driver's own notify commands are not) doesn't work: the event can't cross.
 - A symbolic link can be read and removed through `/net`; its own owner and times can't be changed.
+- What a driver handed over in the moment the link was cut is lost: at most one read for each open file. The file is closed with its session, so there is nothing left to hand those bytes to. On a serial port that is one reading.
+- A `write()` whose caller gave up waiting may still be carried out on the other machine: the caller gets `EINTR` at its limit, and the bytes may be written or not. A read that came back too late is undone, or kept for the next read; a write can't be.
+- With the link dead, an open, `select()` and `poll()` come back when the link is declared dead (3 seconds, or `fwd -t`), not at the caller's own shorter limit. A call on a file that is already open does come back at the caller's limit.
+- A session's first connection, and each new connection after it, is answered at the server's own priority, because no caller's priority counts before the key is proven. A machine too busy above that priority to answer within `fwd -t` seconds counts as not there for a new session. Inside a session the forwarder keeps one proven connection ahead of need, so one more program at a time can start calling without waiting for a new one.
 
 ## Licence
 

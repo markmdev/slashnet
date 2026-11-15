@@ -23,6 +23,7 @@ enum {
     F_CANCEL,     /* token and request name a request still running, token 0 one on a path; interrupt it */
     F_CLOSE       /* token: close the file */
 };
+/* Every frame from F_PATH on is sent for a caller and carries that caller's priority. */
 
 #define FOREVER 0xffffffffu
 
@@ -36,7 +37,7 @@ struct frame {
     uint32_t arg;       /* F_PATH: ioflag */
     uint64_t token;
     uint32_t mode;
-    uint32_t prio;      /* the priority the caller sent its message at */
+    uint32_t prio;      /* the priority of the caller the frame is sent for */
     uint32_t file_type; /* this and the rest: F_PATH, as they came in the caller's connect message */
     uint16_t subtype;
     uint16_t sflag;
