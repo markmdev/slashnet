@@ -1,7 +1,7 @@
 /*
  * Times one small call on a file, many times, at a chosen priority: a read of 8 bytes, with -t the serial
  * driver's "get settings" device-control call, or with -o opening the file and closing it again.
- * Prints the spread of the times.
+ * Prints the spread of the times, with the slowest call on a line of its own.
  */
 #include <fcntl.h>
 #include <pthread.h>
@@ -23,6 +23,15 @@ static uint64_t now(void)
     struct timespec t;
     clock_gettime(CLOCK_MONOTONIC, &t);
     return (uint64_t)t.tv_sec * 1000000000u + (uint64_t)t.tv_nsec;
+}
+
+/* A time in the unit a person would say it in. The text is overwritten by the next call. */
+static const char *shown(uint64_t ns)
+{
+    static char text[32];
+    if (ns < 1000000000u) snprintf(text, sizeof text, "%.2f ms", ns / 1e6);
+    else snprintf(text, sizeof text, "%.2f s", ns / 1e9);
+    return text;
 }
 
 int main(int argc, char **argv)
@@ -59,7 +68,10 @@ int main(int argc, char **argv)
         nanosleep(&gap, NULL);
     }
     qsort(t, (size_t)count, sizeof *t, by_value);
-    printf("%d calls at priority %d: fastest %.0f us, middle %.0f us, 99th in 100 %.0f us, slowest %.0f us; over 1 ms: %d, over 10 ms: %d\n",
-           count, prio, t[0] / 1e3, t[count / 2] / 1e3, t[count * 99 / 100] / 1e3, t[count - 1] / 1e3, slow1, slow10);
+    printf("%d calls at priority %d: %d took over 1 ms, %d over 10 ms\n", count, prio, slow1, slow10);
+    printf("fastest %s, ", shown(t[0]));
+    printf("middle %s, ", shown(t[count / 2]));
+    printf("99 in 100 within %s\n", shown(t[count * 99 / 100]));
+    printf("slowest %s\n", shown(t[count - 1]));
     return 0;
 }
