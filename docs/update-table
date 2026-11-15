@@ -1,0 +1,55 @@
+#!/usr/bin/env python3
+"""Writes the programs part of docs/index.html from the table in README.md ("Every program in the image").
+
+    docs/update-table
+
+Run it after compat/run's table in the README changes. The counts on the page are counted from the rows."""
+import html, pathlib, re
+
+docs = pathlib.Path(__file__).resolve().parent
+readme = (docs.parent / "README.md").read_text()
+rows = re.findall(r"^\| `([^`]+)` \| ([^|]+?) \| ([^|]*?) \|$", readme, re.M)
+if not rows:
+    raise SystemExit("README.md has no program table to read.")
+
+KIND = {"works": "works", "doesn't work": "no", "nothing to try": "none", "not tried": "not"}
+by = {k: [(p, why) for p, r, why in rows if KIND[r] == k] for k in KIND.values()}
+works, no, none, untried = (len(by[k]) for k in ("works", "no", "none", "not"))
+uses = works + no
+
+def cells(kind):
+    return "".join(f'<i data-r="{kind}" title="{html.escape(p)}"></i>' for p, _ in by[kind])
+
+names = " and ".join(f"<code>{html.escape(p)}</code>" for p, _ in by["no"])
+reason = html.escape(by["no"][0][1]) if by["no"] else ""
+table = "\n".join(
+    f"<tr><td>{html.escape(p)}</td><td>{html.escape(r)}</td><td>{html.escape(why)}</td></tr>" for p, r, why in rows
+)
+part = f"""
+    <div class="tally"><b>{works} of {uses}</b><span>programs that work on a file or a device work unchanged on the other machine's.</span></div>
+    <div class="grid" id="fig-programs" role="img" aria-label="{len(rows)} programs, one square each: {works} work unchanged, {no} don't, {none} take no file or device, {untried} were not tried.">{cells("works")}{cells("no")}{cells("none")}{cells("not")}</div>
+    <ul class="key">
+      <li><span class="grid"><i data-r="works"></i></span><b>{works}</b> work unchanged across</li>
+      <li><span class="grid"><i data-r="no"></i></span><b>{no}</b> don't: {names}</li>
+      <li><span class="grid"><i data-r="none"></i></span><b>{none}</b> take no file or device</li>
+      <li><span class="grid"><i data-r="not"></i></span><b>{untried}</b> not tried: drivers, services, start-up scripts, the kernel</li>
+    </ul>
+    <p class="quiet">Why the {no} don't: {reason}.</p>
+    <details>
+      <summary>All {len(rows)} programs</summary>
+      <table class="wide">
+        <thead><tr><th>Program</th><th>Result</th><th></th></tr></thead>
+        <tbody>
+{table}
+        </tbody>
+      </table>
+    </details>
+"""
+page = docs / "index.html"
+text = page.read_text()
+start, end = "<!-- table:start", "<!-- table:end -->"
+a = text.index(start)
+a = text.index("-->", a) + 3
+b = text.index(end)
+page.write_text(text[:a] + part + text[b:])
+print(f"{len(rows)} programs: {works} work, {no} don't, {none} take no file or device, {untried} not tried.")

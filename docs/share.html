@@ -1,0 +1,27 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>slashnet: the share picture</title>
+<link rel="stylesheet" href="page.css">
+</head>
+<!-- The picture links show: 1200 by 630. Take a picture of this page at that size and save it as img/share.png. -->
+<body class="share">
+<header class="top">
+  <span class="name"><b>/net</b> slashnet</span>
+  <p>QNX 8.0 · measured on two emulated machines</p>
+</header>
+<section class="hero">
+  <h1>A stock program on one machine drives a device on another. <span>Only the path changes.</span></h1>
+  <div class="console">
+    <div class="row"><code>stty &lt; /dev/ser1</code><small>its own serial port</small></div>
+    <div class="row"><code>stty &lt; <span class="x">/net/arm</span>/dev/ser1</code><small>the other machine's</small></div>
+  </div>
+</section>
+<div class="figures">
+  <div><b>3.0<small>ms</small></b><p>worst urgent call while<br>the other machine is busy</p></div>
+  <div><b>95<small>of 97</small></b><p>stock programs<br>work unchanged across</p></div>
+  <div><b>3<small>s</small></b><p>from a pulled cable<br>to a clean error</p></div>
+</div>
+</body>
+</html>
