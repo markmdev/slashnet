@@ -42,14 +42,17 @@ small { font-size: inherit; }
 .hero { padding: clamp(28px, 5vw, 64px) var(--gutter) clamp(28px, 4vw, 48px); }
 .hero h1 { max-width: 19em; font: 760 clamp(31px, 4.6vw, 62px)/1.02 var(--sans); font-stretch: 84%; letter-spacing: -0.02em; text-wrap: balance; }
 .hero h1 span { color: var(--wire); }
-.hero .lede { max-width: 62ch; margin-top: 18px; font-size: clamp(16px, 1.35vw, 18.5px); color: var(--soft); text-wrap: pretty; }
+.hero .intro { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 24ch); align-items: end; gap: 10px 48px; margin-top: 18px; }
+.hero .lede { max-width: 62ch; font-size: clamp(16px, 1.35vw, 18.5px); color: var(--soft); text-wrap: pretty; }
+.hero .lede b { color: var(--ink); }
+.hero .cast { padding-left: 14px; border-left: 2px solid var(--ink); font-size: 14.5px; line-height: 1.42; color: var(--soft); }
 
 /* A console as paper: a command, and what the stock program printed */
 .console { margin-top: clamp(22px, 3vw, 36px); border: 2px solid var(--ink); border-radius: 6px; background: var(--sheet); overflow: hidden; }
 .console .row { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 19em); gap: 4px 24px; align-items: baseline; padding: 13px 18px; font: 400 clamp(13px, 1.5vw, 19px)/1.35 var(--mono); }
 .console .row + .row, .console pre { border-top: 1.5px solid var(--rule); }
 .console .row code { font-size: 1em; overflow-wrap: anywhere; }
-.console .row code::before { content: "brain# "; color: var(--faint); }
+.console .row > code::before { content: "brain# "; color: var(--faint); }
 .console .row small { font: 400 13.5px/1.35 var(--sans); color: var(--soft); }
 .console pre { padding: 13px 18px 15px; font-size: clamp(12px, 1.2vw, 14.5px); line-height: 1.5; color: var(--soft); white-space: pre-wrap; }
 
@@ -175,7 +178,27 @@ pre.cmd .c { color: var(--faint); }
 .versus td:nth-child(2) { color: var(--soft); }
 .versus td:nth-child(3) { color: var(--wire-deep); font-weight: 500; }
 .versus th:nth-child(3) { color: var(--wire-deep); }
-.versus q { quotes: none; font-family: var(--mono); font-size: 0.93em; }
+.versus q, .three q { quotes: none; font-family: var(--mono); font-size: 0.93em; }
+
+/* Against Qnet and the network file system: what is kept, dropped and added, then cell by cell */
+.kda { display: grid; grid-template-columns: 1fr 1fr 1fr; border: 2px solid var(--ink); border-radius: 6px; background: var(--sheet); overflow: hidden; }
+.kda li { padding: 14px 16px 16px; font-size: 14.5px; line-height: 1.42; color: var(--soft); }
+.kda li + li { border-left: 2px solid var(--ink); }
+.kda li b { display: block; margin-bottom: 6px; font: 800 26px/1 var(--sans); font-stretch: 72%; color: var(--ink); }
+.kda li:last-child b { color: var(--wire); }
+.three { table-layout: fixed; }
+.three thead th { vertical-align: bottom; font: 650 15px/1.25 var(--sans); color: var(--ink); }
+.three thead th small { display: block; margin-top: 2px; font: 400 12.5px/1.3 var(--mono); color: var(--soft); }
+.three thead th:first-child { width: 21%; }
+.three tbody th { font: 500 14.5px/1.4 var(--sans); color: var(--ink); border-bottom-color: var(--rule); }
+.three td { color: var(--soft); line-height: 1.4; }
+.three td b { color: var(--ink); }
+.three td b.no { color: var(--faint); }
+.three th:last-child, .three td:last-child, .three td:last-child b { color: var(--wire-deep); }
+.three td:last-child b.no { color: var(--faint); }
+.three thead th:last-child { font-family: var(--mono); font-weight: 500; }
+.three thead th:last-child small { color: var(--wire-deep); }
+.part .quiet a { color: var(--ink); }
 
 .gaps { display: grid; grid-template-columns: 1fr 1fr; gap: 0 32px; }
 .gaps li { padding: 11px 0 12px; border-top: 1.5px solid var(--rule); font-size: 14.5px; line-height: 1.42; color: var(--soft); }
@@ -220,6 +243,16 @@ footer { display: flex; flex-wrap: wrap; gap: 6px 28px; padding: 22px var(--gutt
   .two, .gaps { grid-template-columns: 1fr; }
   .timeline { grid-template-columns: 1fr; }
   .timeline li + li { border-left: 0; border-top: 2px solid var(--ink); }
+  .hero .intro { grid-template-columns: 1fr; }
+  .kda { grid-template-columns: 1fr; }
+  .kda li + li { border-left: 0; border-top: 2px solid var(--ink); }
+  .three, .three tbody, .three tr, .three th, .three td { display: block; }
+  .three thead { display: none; }
+  .three tr { padding: 12px 0 4px; border-top: 1.5px solid var(--ink); }
+  .three tbody th { padding: 0 0 6px; border: 0; font-weight: 650; font-size: 15.5px; }
+  .three td { display: grid; grid-template-columns: 9.5em minmax(0, 1fr); gap: 10px; padding: 7px 0; border-bottom: 0; border-top: 1.5px solid var(--rule); }
+  .three td::before { content: attr(data-of); font: 400 12.5px/1.5 var(--mono); color: var(--soft); }
+  .three td:last-child::before { color: var(--wire-deep); }
   .versus td, .versus th, .devices td, .devices th { padding-right: 10px; font-size: 13.5px; }
   .devices td:not(:first-child) { white-space: normal; }
   .devices th code { font-size: 12.5px; }

@@ -17,6 +17,7 @@
   <span class="name"><b>/net</b> slashnet</span>
   <p>What was measured, on QNX 8.0</p>
   <nav>
+    <a href="#qnet">Qnet</a>
     <a href="#call">A call's path</a>
     <a href="#priority">Priority</a>
     <a href="#cost">Cost</a>
@@ -31,7 +32,10 @@
 
 <section class="hero">
   <h1>A stock program on one QNX 8.0 machine drives a device on another. <span>Only the path changes.</span></h1>
-  <p class="lede">A robot has two computers: <code>brain</code> thinks, and <code>arm</code> sits next to the motors. With slashnet, arm's devices and files are under <code>/net/arm</code> on brain. Programs open them as they open their own, and nobody writes network code for a sensor.</p>
+  <div class="intro">
+    <p class="lede"><b>For a team moving a two-computer machine to QNX 8.0.</b> Up to QNX 7.1, Qnet put each machine's devices under <code>/net/&lt;name&gt;</code>, and QNX 8.0 doesn't have Qnet. slashnet puts them there again, as two small programs outside the kernel and the network stack. Each call keeps its caller's priority, and only a machine that holds a key gets in.</p>
+    <p class="cast">The two machines here: <code>brain</code> runs the programs, and <code>arm</code> has the devices.</p>
+  </div>
 
   <div class="console" id="fig-command">
     <div class="row"><code>stty &lt; /dev/ser1</code><small>brain's own serial port</small></div>
@@ -49,8 +53,38 @@ par=none bits=8 stopb=1 baud=57600 rows=0,0</pre>
   <p class="measured">Measured on 14 and 15 November 2026 on two emulated QNX 8.0 machines (QEMU) on one cloud computer. The times show the direction, not a bound.</p>
 </section>
 
+<section class="part" id="qnet">
+  <h2><span>01</span>What Qnet did, and what this keeps, drops and adds</h2>
+  <div>
+    <p>Up to QNX 7.1, Qnet carried QNX's messages over the network and put every machine's path names under <code>/net</code>. A program opened another machine's device by its path, with the code it used for its own. QNX describes Qnet as made for tightly coupled, trusted machines, and it doesn't authenticate a remote request. QNX 8.0 doesn't include it.</p>
+    <p>slashnet is that one part again, the <code>/net</code> path, built so that the machine that owns the devices trusts nobody.</p>
+    <ul class="kda">
+      <li><b>Keeps</b>The <code>/net/&lt;name&gt;</code> path. Messages cross whole, so device commands work. Each call keeps its caller's priority.</li>
+      <li><b>Drops</b>Starting a program on the other machine. Finding a service by its name alone.</li>
+      <li><b>Adds</b>A key for each machine and TLS 1.3. For each key, the paths it may open and the one user its calls run as. Nothing is loaded into the network stack.</li>
+    </ul>
+    <table class="three" id="fig-qnet">
+      <thead><tr><th></th><th>Qnet<small>up to QNX 7.1</small></th><th>The network file system<small>in QNX 8.0</small></th><th>/net slashnet<small>on QNX 8.0</small></th></tr></thead>
+      <tbody>
+        <tr><th>Device-control calls</th><td data-of="Qnet"><span><b>Yes.</b> Every message crosses whole.</span></td><td data-of="Network file system"><span><b class="no">No.</b> <q>Inappropriate I/O control operation</q></span></td><td data-of="slashnet"><span><b>Yes.</b> Every message crosses whole.</span></td></tr>
+        <tr><th>The caller's priority</th><td data-of="Qnet"><span><b>Yes.</b> The server on the other machine runs at it.</span></td><td data-of="Network file system"><span><b class="no">No.</b> A request carries none.</span></td><td data-of="slashnet"><span><b>Yes,</b> up to a limit the owning machine sets.</span></td></tr>
+        <tr><th>Authentication</th><td data-of="Qnet"><span><b class="no">None,</b> beyond the user ID the calling machine sends.</span></td><td data-of="Network file system"><span><b class="no">None,</b> beyond the caller's address and the user ID it sends.</span></td><td data-of="slashnet"><span><b>A secret key</b> for each machine. Without one the handshake fails.</span></td></tr>
+        <tr><th>Encryption</th><td data-of="Qnet"><span><b class="no">No.</b></span></td><td data-of="Network file system"><span><b class="no">No.</b></span></td><td data-of="slashnet"><span><b>TLS 1.3,</b> from QNX 8.0's own OpenSSL.</span></td></tr>
+        <tr><th>Who decides access</th><td data-of="Qnet"><span>File permissions, for the user ID the calling machine sends. An option makes every caller one user.</span></td><td data-of="Network file system"><span>The owning machine's list of folders and addresses, then file permissions for the user ID sent.</span></td><td data-of="slashnet"><span><b>The owning machine,</b> for each key: the paths it may open, read-only or not, and the one user its calls run as.</span></td></tr>
+        <tr><th>Starting a program on the other machine</th><td data-of="Qnet"><span><b>Yes.</b></span></td><td data-of="Network file system"><span><b class="no">No.</b></span></td><td data-of="slashnet"><span><b class="no">No.</b></span></td></tr>
+        <tr><th>Finding a service by its name alone</th><td data-of="Qnet"><span><b>Yes,</b> with its global name service.</span></td><td data-of="Network file system"><span><b class="no">No.</b></span></td><td data-of="slashnet"><span><b class="no">No.</b> By its path only.</span></td></tr>
+        <tr><th>Runs as</th><td data-of="Qnet"><span>A module inside the network stack, <code>io-pkt</code>.</span></td><td data-of="Network file system"><span>Three ordinary programs.</span></td><td data-of="slashnet"><span>Two ordinary programs.</span></td></tr>
+        <tr><th>In QNX 8.0</th><td data-of="Qnet"><span><b class="no">No.</b></span></td><td data-of="Network file system"><span><b>Yes.</b></span></td><td data-of="slashnet"><span><b>Yes.</b></span></td></tr>
+      </tbody>
+    </table>
+    <p class="quiet">Where the cells come from. Qnet, from QNX's own pages for 7.1: <a href="https://www.qnx.com/developers/docs/7.1/com.qnx.doc.neutrino.prog/topic/qnet_HDSITWK.html">How does it work?</a> for messages and paths, <a href="https://www.qnx.com/developers/docs/7.1/com.qnx.doc.neutrino.prog/topic/qnet_WHEQTCPNFS.html">When should you use Qnet, TCP/IP, or NFS?</a> and <a href="https://www.qnx.com/developers/docs/7.1/com.qnx.doc.neutrino.user_guide/topic/security_Qnet.html">Qnet in Securing Your System</a> for trust, authentication and user IDs, <a href="https://www.qnx.com/developers/docs/7.1/com.qnx.doc.neutrino.utilities/topic/l/lsm-qnet.so.html">lsm-qnet.so</a> for its options, none of which encrypts, and for how it starts with <code>io-pkt</code>, <a href="https://www.qnx.com/developers/docs/7.1/com.qnx.doc.neutrino.sys_arch/topic/qnet_DISTRIB.html">QNX Neutrino distributed</a> for starting programs, and <a href="https://www.qnx.com/developers/docs/7.1/com.qnx.doc.neutrino.prog/topic/qnet_LOCSERVICUSEGNS.html">Locating services using GNS</a>. That QNX 8.0 doesn't include it is in 8.0's <a href="https://www.qnx.com/developers/docs/relnotes8.0/com.qnx.doc.discontinuation_notice/topic/networking.html">discontinuation notice</a>.</p>
+    <p class="quiet">Those pages don't say what happens to a caller's priority. Becker, Dasari and Casini measured it on QNX 7.1 and found that <q>priority inheritance works across node boundaries</q> (<a href="https://retis.santannapisa.it/~d.casini/papers/2023/RTAS2023/Becker_RTAS2023.pdf">On the QNX IPC</a>, RTAS 2023). So carrying the priority is something this keeps, not something it has first.</p>
+    <p class="quiet">The network file system: <a href="#nfs">section 08</a> for what was tried here, QNX 8.0's <a href="https://www.qnx.com/developers/docs/8.0/com.qnx.doc.neutrino.utilities/topic/f/fs-nfs3.html">fs-nfs3</a> and <a href="https://www.qnx.com/developers/docs/8.0/com.qnx.doc.neutrino.utilities/topic/e/exports.html">exports</a> pages, and version 3 of its protocol, <a href="https://www.rfc-editor.org/rfc/rfc1813">RFC 1813</a>.</p>
+  </div>
+</section>
+
 <section class="part" id="call">
-  <h2><span>01</span>How a call travels from brain to arm and back</h2>
+  <h2><span>02</span>How a call travels from brain to arm and back</h2>
   <div>
     <p>Two small programs, and no change to the kernel or the network stack. <code>fwd</code> runs on the machine that uses the devices, and <code>srv</code> on the machine that owns them.</p>
     <p class="quiet">The driver drawn here is the demo sensor's own, <code>devc-sensor</code>, written for this entry with QNX's Character I/O and UART driver kit. It knows nothing of the network, and slashnet knows nothing of it. QNX's own serial driver, <code>devc-ser8250</code>, is reached the same way.</p>
@@ -85,7 +119,7 @@ par=none bits=8 stopb=1 baud=57600 rows=0,0</pre>
 </section>
 
 <section class="part" id="priority">
-  <h2><span>02</span>An urgent call doesn't wait behind the other machine's work</h2>
+  <h2><span>03</span>An urgent call doesn't wait behind the other machine's work</h2>
   <div>
     <p>On one QNX machine, a driver works at the priority of the program that called it. slashnet keeps that true across the link: each message carries its caller's priority, and <code>srv</code> makes the real call at it.</p>
 
@@ -160,7 +194,7 @@ par=none bits=8 stopb=1 baud=57600 rows=0,0</pre>
 </section>
 
 <section class="part" id="cost">
-  <h2><span>03</span>What a call across the link costs</h2>
+  <h2><span>04</span>What a call across the link costs</h2>
   <div>
     <p>A call that crosses to arm takes about 0.8 ms more than the same call made on arm itself. This is the plain cost, with arm idle and nothing else on the link.</p>
 
@@ -189,7 +223,7 @@ par=none bits=8 stopb=1 baud=57600 rows=0,0</pre>
 </section>
 
 <section class="part" id="programs">
-  <h2><span>04</span>Every program in the image, tried</h2>
+  <h2><span>05</span>Every program in the image, tried</h2>
   <div>
     <p>One command tries each program a QNX 8.0 machine ships: once on a folder of files on its own machine, once on a copy on the other machine, under <code>/net</code>. A program works when both runs print the same and end with the same status.</p>
 <!-- table:start (docs/update-table writes this part from the README's table) -->
@@ -416,7 +450,7 @@ par=none bits=8 stopb=1 baud=57600 rows=0,0</pre>
 </section>
 
 <section class="part" id="keys">
-  <h2><span>05</span>The machine that owns the devices decides</h2>
+  <h2><span>06</span>The machine that owns the devices decides</h2>
   <div>
     <p>Arm has a keys file. For each key it says the paths the key may open, read-only or read-write, and the one user those calls run as. What the other machine says about its caller is ignored, apart from the priority.</p>
     <div class="two">
@@ -432,7 +466,7 @@ key brain
       <ul class="outcomes">
         <li><b>A machine with no key gets nothing.</b>It never gets past the TLS handshake: it is told nothing and can ask for nothing. Arm logs the address it turned away.</li>
         <li><b>A key opens its listed paths and nothing else.</b>Also through a link or <code>..</code>. Outside the list the answer is always "Permission denied", whether the name exists or not.</li>
-        <li><b>Read-only means read-only for a device too.</b><code>stty</code> prints a read-only port's settings, and <code>stty baud=9600</code> on it changes nothing.</li>
+        <li><b>Read-only means no writing, and no command that sends data in.</b><code>stty</code> prints a read-only port's settings, and <code>stty baud=9600</code> on it leaves the speed as it was. A read is still a read: what a key reads from a serial port, a program on arm doesn't get.</li>
         <li><b>Arm's own file permissions still apply.</b>A root-only file inside a listed folder stays closed to a key whose user is not root.</li>
         <li><b>Neither program runs as root.</b>Both run as an ordinary user under a QNX security policy that ships with the code. The policy says which drivers any key can reach at all.</li>
       </ul>
@@ -442,7 +476,7 @@ key brain
 </section>
 
 <section class="part" id="link">
-  <h2><span>06</span>The link cut while three programs hold arm's files</h2>
+  <h2><span>07</span>The link cut while three programs hold arm's files</h2>
   <div>
     <p>The two machines are emulated, so no cable is pulled: the network link between them is cut for 8 seconds. On brain, one program reads a file on arm every half second, <code>cat</code> waits on arm's serial port, and one waits in <code>poll()</code>.</p>
     <ol class="timeline" id="fig-link">
@@ -455,7 +489,7 @@ key brain
 </section>
 
 <section class="part" id="nfs">
-  <h2><span>07</span>The same port through the network file system</h2>
+  <h2><span>08</span>The same port through the network file system</h2>
   <div>
     <p>QNX 8.0's own network file system carries files, not device commands. Arm's <code>/dev</code> was put on brain both ways, mounted with the network file system and under <code>/net/arm</code>, and the same things were tried through each.</p>
     <table class="versus">
@@ -473,7 +507,7 @@ key brain
 </section>
 
 <section class="part" id="gaps">
-  <h2><span>08</span>What it doesn't do</h2>
+  <h2><span>09</span>What it doesn't do</h2>
   <div>
     <ul class="gaps">
       <li><code>mount</code> doesn't work on a disk under <code>/net</code>. A file system is mounted by the driver of the disk it is on.</li>
@@ -487,7 +521,7 @@ key brain
 </section>
 
 <section class="part" id="run">
-  <h2><span>09</span>Run it: three commands</h2>
+  <h2><span>10</span>Run it: three commands</h2>
   <div>
     <p>On a Linux machine that has the QNX SDP 8.0 and QEMU. The third command builds the two programs and two QNX 8.0 disks, starts both machines with one virtual link between them, and leaves you at brain's prompt.</p>
 <pre class="cmd">git clone https://github.com/markmdev/slashnet &amp;&amp; cd slashnet
