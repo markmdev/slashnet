@@ -152,7 +152,7 @@ par=none bits=8 stopb=1 baud=57600 rows=0,0</pre>
 </section>
 
 <section class="part" id="priority">
-  <h2><span>04</span>An urgent call gets through, and a slow one waits its turn</h2>
+  <h2><span>04</span>An urgent call gets through, and a low-priority one waits its turn</h2>
   <div>
     <p>On one QNX machine, a driver works at the priority of the program that called it. slashnet keeps that true across the link: every request carries its caller's priority, and <code>srv</code> runs it at that priority, up to a limit arm sets.</p>
     <p>Starting the server high would also let an urgent call through. So arm's server was started three ways under one load: brain sends urgent calls at priority 30 and copies files at priority 5, while arm's two processors are busy with arm's own work for 8 seconds.</p>
@@ -162,7 +162,7 @@ par=none bits=8 stopb=1 baud=57600 rows=0,0</pre>
         <h3>Set low</h3><p class="how"><code>srv</code> at priority 10</p>
         <ul class="order">
           <li><span class="work">arm's own work</span><small>15 or 25</small></li>
-          <li><span class="urgent">urgent call</span><span class="slow">slow copy</span><small>10</small></li>
+          <li><span class="urgent">urgent call</span><span class="low">priority-5 copy</span><small>10</small></li>
         </ul>
         <dl>
           <div><dt>Worst urgent call</dt><dd><i class="wait"></i><b>8.0 s</b></dd></div>
@@ -173,21 +173,21 @@ par=none bits=8 stopb=1 baud=57600 rows=0,0</pre>
       <li>
         <h3>Set high</h3><p class="how"><code>srv</code> at priority 40</p>
         <ul class="order">
-          <li><span class="urgent">urgent call</span><span class="slow">slow copy</span><small>40</small></li>
+          <li><span class="urgent">urgent call</span><span class="low">priority-5 copy</span><small>40</small></li>
           <li><span class="work">arm's own work</span><small>15 or 25</small></li>
         </ul>
         <dl>
           <div><dt>Worst urgent call</dt><dd><i class="quick"></i><b>2.8 ms</b></dd></div>
           <div><dt>arm's own work kept</dt><dd><i class="kept" style="--kept: 72.5%"></i><b>11.6<small>of 16</small></b></dd></div>
         </dl>
-        <p><b>The slow copy jumps the queue.</b> It takes a quarter of arm's own processor time.</p>
+        <p><b>The priority-5 copy jumps the queue.</b> It takes a quarter of arm's own processor time.</p>
       </li>
       <li class="carried">
         <h3>Carried</h3><p class="how"><code>srv -c 40</code></p>
         <ul class="order">
           <li><span class="urgent">urgent call</span><small>30</small></li>
           <li><span class="work">arm's own work</span><small>15 or 25</small></li>
-          <li><span class="slow">slow copy</span><small>5</small></li>
+          <li><span class="low">priority-5 copy</span><small>5</small></li>
         </ul>
         <dl>
           <div><dt>Worst urgent call</dt><dd><i class="quick"></i><b>3.7 ms</b></dd></div>
@@ -199,7 +199,7 @@ par=none bits=8 stopb=1 baud=57600 rows=0,0</pre>
     <p class="quiet">Each box lists what runs first on arm, from the top. The urgent calls are 5,000 small device-control calls on the serial port's driver, <code>/net/arm/dev/sersensor1</code>, one every 2 ms. Arm's own work is counted in processor-seconds, of the 16 its two processors have in 8 seconds. Alone, with nothing arriving from brain, it gets 15.8. Each case ran three times with arm's work at priority 15 and three times with it at 25, and each number here is the worst of its six runs.</p>
 
     <div class="scale long" id="fig-scale">
-      <div class="tally"><b>3.94 ms</b><span>The slowest of one million urgent calls, with the priority carried. Ten minutes, the slow copy running throughout, and arm's own work starting and stopping 48 times.</span></div>
+      <div class="tally"><b>3.94 ms</b><span>The slowest of one million urgent calls, with the priority carried. Ten minutes, brain's priority-5 copy running throughout, and arm's own work starting and stopping 48 times.</span></div>
       <div class="run" style="--ms: 0.56"><span>The middle call</span><div class="bar"><i></i><strong>0.56 ms</strong></div></div>
       <div class="run" style="--ms: 0.75"><span>99 in 100 within</span><div class="bar"><i></i><strong>0.75 ms</strong></div></div>
       <div class="run" style="--ms: 0.89"><span>999 in 1,000 within</span><div class="bar"><i></i><strong>0.89 ms</strong></div></div>
@@ -243,7 +243,7 @@ par=none bits=8 stopb=1 baud=57600 rows=0,0</pre>
           <g stroke="#15140f" stroke-width="1.5"><line x1="10" y1="126" x2="290.0" y2="126"/><line x1="10" y1="126" x2="10" y2="131"/><line x1="86.4" y1="126" x2="86.4" y2="131"/><line x1="188.2" y1="126" x2="188.2" y2="131"/><line x1="290.0" y1="126" x2="290.0" y2="131"/></g>
           <g class="mono" font-size="12" fill="#57544a"><text x="10" y="144">0</text><text x="86.4" y="144" text-anchor="middle">6 s</text><text x="188.2" y="144" text-anchor="middle">14 s</text><text x="290.0" y="144" text-anchor="end">22 s</text></g>
         </svg>
-        <p><b>The pole stands, and arm pays.</b> Brain's slow copy runs above arm's work too. Arm's work gives up 6.3 to 6.6 processor-seconds.</p>
+        <p><b>The pole stands, and arm pays.</b> Brain's priority-5 copy runs above arm's work too. Arm's work gives up 6.3 to 6.6 processor-seconds.</p>
         <dl><div><dt>arm's own work kept</dt><dd><i class="kept" style="--kept: 56.3%"></i><b>9.0<small>of 16</small></b></dd></div></dl>
       </li>
       <li class="carried">
