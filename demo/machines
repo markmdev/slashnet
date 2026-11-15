@@ -47,9 +47,10 @@ cat > "$run/brain/local/snippets/data_files.custom" <<EOF
 [perms=0644] var/etc/slashnet.conf=$run/brain.conf
 EOF
 # brain gets two programs that talk to an I2C bus, QNX's own isendrecv and one that prints a TMP105's temperature,
-# and the one that balances demo/pole's pole.
+# the one that balances demo/pole's pole, and the one that times a call.
 echo "[perms=0555] bin/temperature=$bin/tests/temperature" >> "$run/brain/local/snippets/system_files.custom"
 echo "[perms=0555] bin/balance=$bin/tests/balance" >> "$run/brain/local/snippets/system_files.custom"
+echo "[perms=0555] bin/lat=$bin/tests/lat" >> "$run/brain/local/snippets/system_files.custom"
 [ -e "$QNX_TARGET/x86_64/bin/isendrecv" ] && echo "[perms=0555] bin/isendrecv=$QNX_TARGET/x86_64/bin/isendrecv" >> "$run/brain/local/snippets/system_files.custom"
 # arm also gets the two drivers. They start before slashnet, as the same ordinary user. The serial port's driver gets
 # the abilities a serial driver needs: a name under /dev, a device number, the port and its interrupt. The I2C bus's
