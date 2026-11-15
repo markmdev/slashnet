@@ -1,29 +1,35 @@
 #!/bin/bash
 # Two QNX 8.0 machines in QEMU, brain and arm, joined by one virtual link, with slashnet installed and started on
-# both. A sensor is wired to arm, with devc-sensor as its driver. You land at brain's console: arm's sensor, its
-# console port and its files are under /net/arm there.
+# both. arm has two devices with drivers of ours: its I2C bus (i2c-piix4), and a serial port that a stand-in sensor
+# writes to (devc-sensor). You land at brain's console: arm's devices, its console port and its files are under
+# /net/arm there.
 #
 #   demo/two-machines
 #
 # Needs the QNX SDP 8.0 environment (source qnxsdp-env.sh), make and qemu-system-x86_64. Everything it makes is in
 # demo/run/. Leave with ctrl-a x; that stops arm too.
+#
+# QEMU has a model of a temperature sensor for an I2C bus, the TMP105, and leaves it out of the PC machine's builds.
+# With a QEMU built to include it (the README says how), QEMU=<that qemu-system-x86_64> demo/two-machines puts one on
+# arm's bus, and demo/set-temperature changes what it reads.
 set -e
 repo=$(cd "$(dirname "$0")/.." && pwd)
 run=$repo/demo/run
 [ -n "$QNX_HOST" ] || { echo "Set up the QNX SDP 8.0 environment first: source <your SDP>/qnxsdp-env.sh" >&2; exit 1; }
-command -v qemu-system-x86_64 >/dev/null || { echo "qemu-system-x86_64 isn't installed." >&2; exit 1; }
+qemu=${QEMU:-qemu-system-x86_64}
+command -v "$qemu" >/dev/null || { echo "$qemu isn't installed." >&2; exit 1; }
 
 make -C "$repo" >/dev/null
 bin=$repo/build/x86_64
 mkdir -p "$run"
 
 # One key, made here because both disks are built here. On real machines `slashnet key` makes it on the machine that
-# owns the devices. It lets brain read arm's sensor and use its console port and one folder, as the ordinary user
+# owns the devices. It lets brain read arm's sensor and use its I2C bus, its console port and one folder, as the ordinary user
 # qnxuser.
 if [ ! -e "$run/demo.key" ]; then
     (umask 077; printf 'key demo\n  secret %s\n' "$(openssl rand -hex 32)" > "$run/demo.key")
 fi
-(umask 077; { cat "$run/demo.key"; printf '  port 7333\n  user qnxuser\n  allow ro /dev/sersensor1\n  allow rw /dev/ser1\n  allow rw /data/shared\n'; } > "$run/arm.keys")
+(umask 077; { cat "$run/demo.key"; printf '  port 7333\n  user qnxuser\n  allow ro /dev/sersensor1\n  allow rw /dev/i2c0\n  allow rw /dev/ser1\n  allow rw /data/shared\n'; } > "$run/arm.keys")
 printf 'machine arm 10.77.7.2 7333 /etc/slashnet/arm.key\nuser qnxuser\n' > "$run/brain.conf"
 printf 'serve /etc/slashnet/keys 40\nuser qnxuser\n' > "$run/arm.conf"
 # Calls keep their priority up to 40, and a call is only as urgent as the network stack that brings it. io-sock runs at
@@ -49,11 +55,20 @@ cat > "$run/brain/local/snippets/data_files.custom" <<EOF
 [uid=1000 gid=1000 perms=0600] var/etc/slashnet/arm.key=$run/demo.key
 [perms=0644] var/etc/slashnet.conf=$run/brain.conf
 EOF
-# arm also gets the sensor's driver. It starts before slashnet, as the same ordinary user, with the abilities a serial
-# driver needs: a name under /dev, a device number, the port and its interrupt.
+# brain gets two programs that talk to an I2C bus: QNX's own isendrecv, and one that prints a TMP105's temperature.
+echo "[perms=0555] bin/temperature=$bin/tests/temperature" >> "$run/brain/local/snippets/system_files.custom"
+[ -e "$QNX_TARGET/x86_64/bin/isendrecv" ] && echo "[perms=0555] bin/isendrecv=$QNX_TARGET/x86_64/bin/isendrecv" >> "$run/brain/local/snippets/system_files.custom"
+# arm also gets the two drivers. They start before slashnet, as the same ordinary user. The serial port's driver gets
+# the abilities a serial driver needs: a name under /dev, a device number, the port and its interrupt. The I2C bus's
+# driver gets a name under /dev and I/O ports, and the two lines before it let its user ask the PCI server where the
+# controller is, as mkqnximage's own start-up does for the network stack.
 echo "[perms=0555] bin/devc-sensor=$bin/devc-sensor" >> "$run/arm/local/snippets/system_files.custom"
+echo "[perms=0555] bin/i2c-piix4=$bin/i2c-piix4" >> "$run/arm/local/snippets/system_files.custom"
 cat > "$run/arm/local/snippets/post_start.custom" <<EOF
 on -u 1000:1000 -A nonroot,allow,pathspace -A nonroot,allow,public_channel -A nonroot,allow,rsrcdbmgr -A nonroot,allow,io -A nonroot,allow,interrupt devc-sensor
+chmod a+r /dev/shmem/pci/pci_db
+setfacl -m user:1000:rw /dev/shmem/pci/pci_hw /dev/shmem/pci/pci_sync
+on -u 1000:1000 -A nonroot,allow,pathspace -A nonroot,allow,public_channel -A nonroot,allow,io i2c-piix4
 slashnet start
 EOF
 cat > "$run/arm/local/snippets/data_files.custom" <<EOF
@@ -76,7 +91,7 @@ machine() {  # machine <name> <network end> <its serial ports...>
     [ "$m" = arm ] && mac=02
     shift 2
     # QEMU takes this shell's place, so the process started here is QEMU itself and stopping it stops the machine.
-    cd "$run/$m" && exec qemu-system-x86_64 -smp 2 $cpu -m 1G -nographic -kernel output/ifs.bin \
+    cd "$run/$m" && exec "$qemu" -smp 2 $cpu -m 1G -nographic -kernel output/ifs.bin \
         -drive file=output/disk-qemu.vmdk,if=ide,id=drv0 \
         -netdev "socket,id=net0,$net" -device virtio-net-pci,netdev=net0,mac=52:54:00:77:07:$mac \
         -object rng-random,filename=/dev/urandom,id=rng0 -device virtio-rng-pci,rng=rng0 "$@"
@@ -84,13 +99,20 @@ machine() {  # machine <name> <network end> <its serial ports...>
 
 # arm runs in the background, and its console goes to a file. Its sensor is one more serial port (0x2e8, interrupt 5)
 # that no stock driver takes, and a line a second arrives on it from here.
-rm -f "$run/arm/sensor.in" "$run/arm/sensor.out"
-mkfifo "$run/arm/sensor.in" "$run/arm/sensor.out"
-machine arm listen=127.0.0.1:7707 -monitor none -serial "file:$run/arm/console.log" \
+# Its I2C bus is the PC machine's own. When this QEMU has the TMP105's model, one is put on the bus at address 0x48,
+# and arm's QEMU console is a pair of pipes so that demo/set-temperature can tell it what to read.
+rm -f "$run/arm/sensor.in" "$run/arm/sensor.out" "$run/arm/qemu.in" "$run/arm/qemu.out"
+mkfifo "$run/arm/sensor.in" "$run/arm/sensor.out" "$run/arm/qemu.in" "$run/arm/qemu.out"
+thermometer=
+"$qemu" -device help 2>&1 | grep -q '"tmp105"' && thermometer="-device tmp105,id=thermometer,address=0x48"
+machine arm listen=127.0.0.1:7707 -monitor "pipe:$run/arm/qemu" -serial "file:$run/arm/console.log" $thermometer \
     -chardev "pipe,id=sensor,path=$run/arm/sensor" -device isa-serial,chardev=sensor,iobase=0x2e8,irq=5 </dev/null >/dev/null 2>&1 &
 arm=$!
 cat "$run/arm/sensor.out" >/dev/null &
 reader=$!
+cat "$run/arm/qemu.out" >/dev/null &
+reader="$reader $!"
+[ "$thermometer" ] && "$repo/demo/set-temperature" 21.5
 (n=0; while kill -0 $arm 2>/dev/null; do n=$((n + 1)); echo "reading $n from arm's sensor"; sleep 1; done > "$run/arm/sensor.in") &
 trap 'kill $arm $reader 2>/dev/null' EXIT
 
@@ -105,9 +127,18 @@ You are about to be on brain. When its prompt comes up, try:
   echo hello from brain > /net/arm/dev/ser1  shows up in demo/run/arm/console.log
   cat /net/arm/data/shared/hello
   slashnet status
-
-Leave with ctrl-a x.
-
+  isendrecv -n /net/arm/dev/i2c0 -a 0x50 0x10 0x2a      writes a byte to the memory-module chip on arm's I2C bus
+  isendrecv -n /net/arm/dev/i2c0 -a 0x50 -l 1 0x10      reads it back
 EOF
+if [ "$thermometer" ]; then cat <<EOF
+  temperature /net/arm/dev/i2c0              arm's temperature sensor, once a second (ctrl-c stops it)
+                                             meanwhile, in another terminal here: demo/set-temperature 30
+EOF
+else cat <<EOF
+
+This QEMU has no model of the TMP105 temperature sensor, so arm's bus has only the memory-module chips.
+EOF
+fi
+printf '\nLeave with ctrl-a x.\n\n'
 sleep 2
 (machine brain connect=127.0.0.1:7707 -serial mon:stdio)
