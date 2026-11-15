@@ -260,7 +260,7 @@ Two QNX 8.0 machines in QEMU, brain (the user) and arm (the owner), both program
 | From brain, through `/net/arm/dev/sersensor1` | 0.82 ms | 1.16 ms | 3.79 ms |
 | On arm itself, on `/dev/sersensor1` | 0.03 ms | 0.07 to 0.09 ms | 1.76 to 1.85 ms |
 
-So a call across the link costs about 0.8 ms more than the same call at home, on these emulated machines, and none of the million took 10 ms. The run on arm was made three times and the one from brain once.
+So a call across the link costs about 0.8 ms more than the same call at home, on these emulated machines, and none of the million took 10 ms. The run on arm was made four times and the one from brain once.
 
 **The link cut**, in the same setup: the two machines are emulated, so no cable is pulled, and arm's network link is cut for 8 seconds while three programs on brain hold its files open: one reading a file every half second (`tests/hold`), `cat` waiting on arm's serial port, one waiting in `poll()`.
 
