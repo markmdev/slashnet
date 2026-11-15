@@ -390,7 +390,7 @@ brain# on -p 5 sh -c 'while :; do cp /data/big /net/arm/data/shared/big.copy; do
 brain# lat -P 30 -n 1000000 -i 0 -d -t /net/arm/dev/sersensor1
 ```
 
-**The machines.** brain and arm are QEMU 8.2.2 guests with hardware virtualisation (KVM), two processors and 1 GB each, both on one AWS c8i.2xlarge host: an Intel Xeon 6975P-C with 8 virtual processors. The guests share that host with each other, so a worst case here is not a bound for real hardware, where it wants measuring again.
+**The machines.** brain and arm are QEMU 8.2.2 guests with hardware virtualisation (KVM), two processors and 1 GB each, both on one AWS c8i.2xlarge host: an Intel Xeon 6975P-C with 8 virtual processors. The guests share that host with each other, so a worst case here is not a bound for real hardware, where it wants measuring again. Every number in this section was measured with the two joined by a bridge on the host, a tap device each, except the pole's. The demos join their two machines over UDP on the host instead, which needs no root. The same calls timed in the demo, with arm idle, took what they take on the bridge: the middle serial call 0.9 ms when one is sent every 2 ms, and the middle call that reads the temperature 1.0 ms.
 
 **The serial port's driver**, on 15 November, in the same setup with one more serial port on arm and the stand-in writing a line a second to it. The driver, the server and the forwarder each run as an ordinary user under its own policy type, the driver's from `policy/sensor.policy`.
 
