@@ -32,6 +32,7 @@
 
 #define INTEL 0x8086
 #define PIIX4_POWER 0x7113      /* the PIIX4's power management function, which the SMBus controller is part of */
+#define PCI_COMMAND 0x04        /* PCI configuration: bit 0 lets the function answer at its I/O ports */
 #define SMBBA 0x90              /* PCI configuration: where the controller's registers are, in I/O space */
 #define SMBHSTCFG 0xd2          /* PCI configuration: bit 0 switches the controller on */
 
@@ -44,11 +45,12 @@
 #define DATA1 6
 
 #define BUSY 0x01               /* status: a transaction is running */
-#define DONE 0x02               /* it ended well */
-#define NO_ANSWER 0x04          /* the device didn't acknowledge */
+#define DONE 0x02               /* the last one completed */
+#define DEVICE_ERROR 0x04       /* no device took the address, or it took too long, or the command isn't allowed:
+                                   the chip doesn't say which */
 #define COLLISION 0x08          /* something else drove the bus */
 #define FAILED 0x10             /* it was killed */
-#define ENDED (DONE | NO_ANSWER | COLLISION | FAILED)
+#define ENDED (DONE | DEVICE_ERROR | COLLISION | FAILED)
 
 #define KILL 0x02               /* control: stop the transaction that is running */
 #define START 0x40
@@ -56,11 +58,23 @@ enum { QUICK, BYTE, BYTE_DATA, WORD_DATA };     /* control, bits 2 to 4: the kin
 
 #define QUICK_LOOKS 50
 #define PATIENCE_MS 50          /* SMBus lets a device hold the clock for 35 ms at most */
+#define CLOCK_HZ 16000          /* the chip makes its own clock: 10 to 16 kHz, by Intel's datasheet */
 
 struct bus {
     uintptr_t port;
     uint8_t slave;
 };
+
+/* Ends the transaction that is running, waits until the chip has let go of the bus, and clears what it left. */
+static void let_go(struct bus *b)
+{
+    int ms;
+
+    out8(b->port + CONTROL, KILL);
+    for (ms = 0; ms < PATIENCE_MS && (in8(b->port + STATUS) & BUSY); ms++) delay(1);
+    out8(b->port + CONTROL, 0);
+    out8(b->port + STATUS, ENDED);
+}
 
 static i2c_status_t transact(struct bus *b, int kind, int read, uint8_t command, uint8_t *data)
 {
@@ -81,15 +95,14 @@ static i2c_status_t transact(struct bus *b, int kind, int read, uint8_t command,
        millisecond. */
     for (looks = 0; ((status = in8(b->port + STATUS)) & BUSY) || !(status & ENDED); looks++) {
         if (looks == QUICK_LOOKS + PATIENCE_MS) {
-            out8(b->port + CONTROL, KILL);
-            out8(b->port + CONTROL, 0);
+            let_go(b);
             return I2C_STATUS_BUSY;
         }
         if (looks < QUICK_LOOKS) nanospin_ns(20000);
         else delay(1);
     }
     out8(b->port + STATUS, ENDED);
-    if (status & NO_ANSWER) return I2C_STATUS_DONE | I2C_STATUS_NACK;
+    if (status & DEVICE_ERROR) return I2C_STATUS_DONE | I2C_STATUS_NACK;
     if (status & COLLISION) return I2C_STATUS_DONE | I2C_STATUS_ARBL;
     if (status & FAILED) return I2C_STATUS_DONE | I2C_STATUS_ABORT;
     if (read) {
@@ -141,22 +154,19 @@ static int piix4_set_slave_addr(void *hdl, unsigned int addr, i2c_addrfmt_t fmt)
     return 0;
 }
 
-/* The controller makes its own clock, slower than standard mode asks for at most, and has nothing to set. */
+/* There is nothing to set: the bus runs at the chip's own clock. A caller that asks for less can't have it. */
 static int piix4_set_bus_speed(void *hdl, unsigned int speed, unsigned int *ospeed)
 {
     (void)hdl;
-    if (speed > 100000) { errno = EINVAL; return -1; }
-    if (ospeed) *ospeed = speed;
+    if (speed < CLOCK_HZ) { errno = EINVAL; return -1; }
+    if (ospeed) *ospeed = CLOCK_HZ;
     return 0;
 }
 
 static int piix4_abort(void *hdl, int rcvid)
 {
-    struct bus *b = hdl;
-
     (void)rcvid;
-    out8(b->port + CONTROL, KILL);
-    out8(b->port + CONTROL, 0);
+    let_go(hdl);
     return 0;
 }
 
@@ -183,6 +193,7 @@ static void *piix4_init(int argc, char *argv[])
     struct bus *b = calloc(1, sizeof *b);
     pci_bdf_t chip;
     uint32_t base = 0;
+    uint16_t command = 0;
     uint8_t config = 0;
 
     (void)argc;
@@ -193,9 +204,10 @@ static void *piix4_init(int argc, char *argv[])
         perror("i2c-piix4: may not use I/O ports");
     } else if ((chip = pci_device_find(0, INTEL, PIIX4_POWER, PCI_CCODE_ANY)) == PCI_BDF_NONE) {
         fprintf(stderr, "i2c-piix4: no PIIX4 on this machine's PCI bus\n");
-    } else if (pci_device_cfg_rd32(chip, SMBBA, &base) != PCI_ERR_OK || pci_device_cfg_rd8(chip, SMBHSTCFG, &config) != PCI_ERR_OK) {
+    } else if (pci_device_cfg_rd16(chip, PCI_COMMAND, &command) != PCI_ERR_OK || pci_device_cfg_rd32(chip, SMBBA, &base) != PCI_ERR_OK
+               || pci_device_cfg_rd8(chip, SMBHSTCFG, &config) != PCI_ERR_OK) {
         fprintf(stderr, "i2c-piix4: can't read the PIIX4's configuration\n");
-    } else if (!(config & 1) || !(base & 0xfff0)) {
+    } else if (!(command & 1) || !(config & 1) || !(base & 0xfff0)) {
         fprintf(stderr, "i2c-piix4: the machine's firmware left the PIIX4's SMBus controller switched off\n");
     } else if ((b->port = mmap_device_io(16, base & 0xfff0)) == (uintptr_t)MAP_FAILED) {
         perror("i2c-piix4: can't map the controller's ports");
