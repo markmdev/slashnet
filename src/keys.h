@@ -12,7 +12,8 @@ struct rule {
     int  write;             /* 0: read-only. 1: read and write */
 };
 
-/* One key as machine b's keys file describes it. A key file on machine a holds only the name and the secret. */
+/* One key as the owning machine's keys file describes it. A key file on a machine that uses it holds only the name
+ * and the secret. */
 struct key {
     char name[64];
     unsigned char secret[KEY_BYTES];
