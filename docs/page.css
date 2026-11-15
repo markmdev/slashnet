@@ -139,7 +139,7 @@ small { font-size: inherit; }
 .order span { padding: 5px 9px; border: 1.5px solid var(--ink); border-radius: 4px; font-size: 13.5px; line-height: 1.2; white-space: nowrap; }
 .order .work { background: var(--tint); }
 .order .urgent { border-color: var(--wire); background: var(--wire); color: var(--sheet); font-weight: 600; }
-.order .slow { border-color: var(--wire); color: var(--wire-deep); }
+.order .low { border-color: var(--wire); color: var(--wire-deep); }
 .order small { margin-left: auto; font: 400 12.5px/1 var(--mono); color: var(--soft); white-space: nowrap; }
 .cases dl { display: grid; gap: 10px; margin-bottom: 14px; }
 .pole dl { margin-top: 12px; }
