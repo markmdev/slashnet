@@ -1,10 +1,14 @@
 /*
  * Times one small call on a file, many times, at a chosen priority: a read of 8 bytes, with -t the serial
- * driver's "get settings" device-control call, or with -o opening the file and closing it again.
+ * driver's "get settings" device-control call, with -s <address> an I2C driver's "send, then receive" call that
+ * reads two bytes from the device at that address, or with -o opening the file and closing it again.
  * Prints the spread of the times, with the slowest call on a line of its own. With -d it also prints how many calls
  * fell in each band of time, for a long run.
  */
+#include <devctl.h>
+#include <errno.h>
 #include <fcntl.h>
+#include <hw/i2c.h>
 #include <pthread.h>
 #include <stdint.h>
 #include <stdio.h>
@@ -36,20 +40,29 @@ static const char *shown(uint64_t ns)
     return text;
 }
 
+/* Register 0 of an I2C device: two bytes. Returns 0, or -1 with errno. */
+static int i2c_read(int fd, unsigned address)
+{
+    struct { i2c_sendrecv_t ask; uint8_t bytes[2]; } m = { .ask = { .slave = { address, I2C_ADDRFMT_7BIT }, .send_len = 1, .recv_len = 2, .stop = 1 } };
+
+    return (errno = devctl(fd, DCMD_I2C_SENDRECV, &m, sizeof m, NULL)) ? -1 : 0;
+}
+
 int main(int argc, char **argv)
 {
-    int prio = 0, count = 2000, gap_us = 2000, serial = 0, opens = 0, bands = 0, opt, fd, i, slow1 = 0, slow10 = 0;
+    int prio = 0, count = 2000, gap_us = 2000, serial = 0, opens = 0, bands = 0, i2c = -1, opt, fd, i, slow1 = 0, slow10 = 0;
     uint64_t *t;
 
-    while ((opt = getopt(argc, argv, "P:n:i:tod")) != -1) {
+    while ((opt = getopt(argc, argv, "P:n:i:ts:od")) != -1) {
         if (opt == 'P') prio = atoi(optarg);
         else if (opt == 'n') count = atoi(optarg);
         else if (opt == 'i') gap_us = atoi(optarg);
         else if (opt == 't') serial = 1;
+        else if (opt == 's') i2c = (int)strtol(optarg, NULL, 0);
         else if (opt == 'o') opens = 1;
         else if (opt == 'd') bands = 1;
     }
-    if (optind >= argc) { fprintf(stderr, "usage: %s [-P priority] [-n count] [-i gap in us] [-t | -o] [-d] path\n", argv[0]); return 2; }
+    if (optind >= argc) { fprintf(stderr, "usage: %s [-P priority] [-n count] [-i gap in us] [-t | -s address | -o] [-d] path\n", argv[0]); return 2; }
     if (prio && pthread_setschedprio(pthread_self(), prio)) { perror("priority"); return 1; }
     if ((fd = open(argv[optind], O_RDONLY | O_NOCTTY)) == -1) { perror("open"); return 1; }
     if (!(t = malloc((size_t)count * sizeof *t))) return 1;
@@ -64,7 +77,7 @@ int main(int argc, char **argv)
             int again = open(argv[optind], O_RDONLY | O_NOCTTY);
             if (again == -1) { perror("open"); return 1; }
             close(again);
-        } else if (serial ? tcgetattr(fd, &tio) : (read(fd, buf, sizeof buf) < 0)) { perror("call"); return 1; }
+        } else if (i2c >= 0 ? i2c_read(fd, (unsigned)i2c) : serial ? tcgetattr(fd, &tio) : (read(fd, buf, sizeof buf) < 0)) { perror("call"); return 1; }
         t[i] = now() - a;
         if (t[i] > 1000000) slow1++;
         if (t[i] > 10000000) slow10++;
