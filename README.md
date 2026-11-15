@@ -57,7 +57,7 @@ calls: 36, with no answer: 0
 cat: /net/arm/data/shared/hello: No route to host
 ```
 
-Put it back and the next open works.
+Bring it back (`ifconfig vtnet0 up`) and the next open works.
 
 QNX 8.0's kernel doesn't start on the newest Intel processors as QEMU passes them through, so the demo asks QEMU for an older model. `CPU=host demo/two-machines` uses yours as it is.
 
