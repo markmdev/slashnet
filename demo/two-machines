@@ -1,5 +1,5 @@
 #!/bin/bash
-# Two QNX 8.0 machines in QEMU, brain and arm, joined by one virtual cable, with slashnet installed and started on
+# Two QNX 8.0 machines in QEMU, brain and arm, joined by one virtual link, with slashnet installed and started on
 # both. A sensor is wired to arm, with devc-sensor as its driver. You land at brain's console: arm's sensor, its
 # console port and its files are under /net/arm there.
 #
