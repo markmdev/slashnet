@@ -210,6 +210,45 @@ par=none bits=8 stopb=1 baud=57600 rows=0,0</pre>
     </div>
     <p class="quiet">The long run: the same calls, one straight after another, with <code>srv -c 40</code>. Arm's work repeats 8 seconds at priority 15, 4 seconds idle, 8 seconds at priority 25, 4 seconds idle. The link was never declared dead, and 250 copies of the 20 MB file arrived meanwhile, the last with the same checksum as the file.</p>
 
+    <h3>A pole that stands only while the priority is carried</h3>
+    <p>Arm's second serial port is wired to a simulated machine: a cart on a track with a pole standing on it, which falls unless the cart keeps moving under it. 100 times a second the machine writes where the cart and the pole are down the serial line, and reads how hard to push the cart. Brain runs the controller, an ordinary program at priority 30 that reads a line and writes a line on <code>/net/arm/dev/sersensor1</code>, with nothing in it about a network. Beside it brain copies files at priority 5, and six seconds in, arm's two processors get 8 seconds of arm's own work at priority 15.</p>
+
+    <ol class="pole" id="fig-pole">
+      <li class="carried">
+        <h3>Carried</h3><p class="how"><code>srv -c 40</code></p>
+        <svg viewBox="0 0 440 168" role="img" aria-label="The pole stands for the whole 22 seconds, through arm's 8 busy seconds.">
+          <line x1="120" y1="78" x2="320" y2="78" stroke="#15140f" stroke-width="2"/>
+          <rect x="198" y="62" width="44" height="16" rx="2" fill="#fffdf8" stroke="#15140f" stroke-width="2"/>
+          <line x1="220" y1="62" x2="220" y2="12" stroke="#c94f16" stroke-width="5" stroke-linecap="round"/><circle cx="220" cy="12" r="6" fill="#c94f16"/>
+          <rect x="129.1" y="98" width="145.5" height="42" fill="#ebe6d8"/>
+          <text x="201.8" y="136" font-size="12" text-anchor="middle" fill="#57544a">arm busy with its own work</text>
+          <line x1="20" y1="120" x2="420.0" y2="120" stroke="#c94f16" stroke-width="6"/>
+          <text x="420.0" y="111" font-size="13" font-weight="700" text-anchor="end" fill="#a03a08">stands to the end</text>
+          <g stroke="#15140f" stroke-width="1.5"><line x1="20" y1="146" x2="420.0" y2="146"/><line x1="20" y1="146" x2="20" y2="152"/><line x1="129.1" y1="146" x2="129.1" y2="152"/><line x1="274.5" y1="146" x2="274.5" y2="152"/><line x1="420.0" y1="146" x2="420.0" y2="152"/></g>
+          <g class="mono" font-size="12" fill="#57544a"><text x="20" y="166">0</text><text x="129.1" y="166" text-anchor="middle">6 s</text><text x="274.5" y="166" text-anchor="middle">14 s</text><text x="420.0" y="166" text-anchor="end">22 s</text></g>
+        </svg>
+        <p><b>The pole stands.</b> Brain's commands arrive 100 or 101 times in every second. The longest wait between two was 12.0 ms, where 10 ms is the machine's own pace.</p>
+        <p class="kept">Arm's own work kept 14.4 of 16 processor-seconds.</p>
+      </li>
+      <li>
+        <h3>Set low</h3><p class="how"><code>srv</code> at priority 10</p>
+        <svg viewBox="0 0 440 168" role="img" aria-label="The pole falls 0.8 to 0.9 seconds after arm gets busy.">
+          <line x1="120" y1="78" x2="320" y2="78" stroke="#15140f" stroke-width="2"/>
+          <rect x="198" y="62" width="44" height="16" rx="2" fill="#fffdf8" stroke="#15140f" stroke-width="2"/>
+          <line x1="220" y1="62" x2="252.1" y2="23.7" stroke="#15140f" stroke-width="5" stroke-linecap="round"/><circle cx="252.1" cy="23.7" r="6" fill="#15140f"/><text x="266" y="28" font-size="13" fill="#57544a">lean 40 degrees</text>
+          <rect x="129.1" y="98" width="145.5" height="42" fill="#ebe6d8"/>
+          <text x="201.8" y="136" font-size="12" text-anchor="middle" fill="#57544a">arm busy with its own work</text>
+          <line x1="20" y1="120" x2="145.5" y2="120" stroke="#15140f" stroke-width="6"/>
+          <path d="M140.5 115 l10 10 m0 -10 l-10 10" stroke="#15140f" stroke-width="2.5"/><text x="157.5" y="111" font-size="13" font-weight="700" fill="#15140f">fell within 0.9 s</text>
+          <g stroke="#15140f" stroke-width="1.5"><line x1="20" y1="146" x2="420.0" y2="146"/><line x1="20" y1="146" x2="20" y2="152"/><line x1="129.1" y1="146" x2="129.1" y2="152"/><line x1="274.5" y1="146" x2="274.5" y2="152"/><line x1="420.0" y1="146" x2="420.0" y2="152"/></g>
+          <g class="mono" font-size="12" fill="#57544a"><text x="20" y="166">0</text><text x="129.1" y="166" text-anchor="middle">6 s</text><text x="274.5" y="166" text-anchor="middle">14 s</text><text x="420.0" y="166" text-anchor="end">22 s</text></g>
+        </svg>
+        <p><b>The pole falls</b> 0.8 to 0.9 s after arm gets busy. The controller's calls wait behind arm's work, and no command arrives while arm is busy.</p>
+        <p class="kept">Arm's own work kept 15.6 of 16 processor-seconds.</p>
+      </li>
+    </ol>
+    <p class="quiet">The machine is arithmetic on the host, not hardware. The serial line, arm's driver for it, the link and brain are what they are everywhere else on this page. Three runs gave the same picture, on the demo's own two machines, which have no security policy, and <code>demo/pole</code> runs both rounds with one command. Two more fixed priorities sit on this path: the serial driver's own, 24, and the machine's patience, 50 ms without a command before it stops pushing. The server set high was not tried with the pole.</p>
+
     <div class="rule">
       <h3>One rule: the network stack runs above every call</h3>
       <p>QNX 8.0's network stack, <code>io-sock</code>, takes no caller's priority. Its threads run at one priority of their own, 21 unless it is set. Work on arm at 21 or above keeps <code>io-sock</code> from running, so no request gets in, whatever it carries. With arm busy at 25 and <code>io-sock</code> at 21, the urgent call waited, and after 3 seconds brain declared the link dead.</p>
