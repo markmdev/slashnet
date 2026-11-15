@@ -48,7 +48,7 @@ par=none bits=8 stopb=1 baud=57600 rows=0,0</pre>
 
   <div class="figures">
     <div><b>3.94<small>ms</small></b><p>The slowest of one million urgent calls, each carrying its caller's priority, while arm's own work started and stopped 48 times.</p></div>
-    <div><b>95<small>of 97</small></b><p>Programs in the QNX 8.0 image that work on a file or a device, and work unchanged on the other machine's.</p></div>
+    <div><b>95<small>of 97</small></b><p>Programs in the QNX 8.0 image that work on a file or a device, and work unchanged on the other machine's. As an ordinary user under a security policy, 93.</p></div>
     <div><b>3<small>s</small></b><p>About 3 seconds from a cut link to a clean error in every waiting program. Nothing hangs, and nothing is reopened behind a program's back.</p></div>
   </div>
   <p class="measured">Measured on 14 and 15 November 2026 on two emulated QNX 8.0 machines (QEMU) on one cloud computer. The times show the direction, not a bound.</p>
@@ -484,7 +484,35 @@ par=none bits=8 stopb=1 baud=57600 rows=0,0</pre>
     </details>
 <!-- table:end -->
     <pre class="cmd">compat/run /net/arm/data/compat /net/arm/dev/ser1 /net/arm/dev/hd0</pre>
-    <p class="quiet">Run as root with a key for arm's root and no security policy, on the image that mkqnximage builds. Reading a file through a memory mapping works too, and a program stored on arm runs from <code>/net</code>.</p>
+    <p class="quiet">The squares are one run: as root with a key for arm's root and no security policy, on the image that mkqnximage builds. Reading a file through a memory mapping works too, and a program stored on arm runs from <code>/net</code>.</p>
+
+    <h3>The same 97 programs, run three ways</h3>
+    <div class="runs" id="fig-runs">
+      <div class="run">
+        <span><b>Through <code>/net</code>, as root</b>no security policy</span>
+        <div class="bar"><i style="flex: 95"></i><i class="no" style="flex: 2"></i></div>
+        <strong>95</strong>
+        <small>2 don't: <code>mount</code>, <code>umount</code></small>
+      </div>
+      <div class="run">
+        <span><b>Through <code>/net</code>, as an ordinary user</b>security policy enforced</span>
+        <div class="bar"><i style="flex: 93"></i><i class="refused" style="flex: 2"></i><i class="no" style="flex: 2"></i></div>
+        <strong>93</strong>
+        <small>2 are refused on both machines alike: <code>fdisk</code>, <code>tracelogger</code>. 2 don't: <code>mount</code>, <code>umount</code></small>
+      </div>
+      <div class="run nfs">
+        <span><b>Through the network file system, as root</b>no security policy</span>
+        <div class="bar"><i style="flex: 89"></i><i class="no" style="flex: 8"></i></div>
+        <strong>89</strong>
+        <small>8 don't: <code>stty</code>, <code>on</code>, <code>fdisk</code>, <code>mount</code>, <code>umount</code>, <code>getfacl</code>, <code>setfacl</code>, <code>getconf</code></small>
+      </div>
+      <p>Five of the 97 use a device and not a file: <code>stty</code> and <code>on</code> a serial port, <code>fdisk</code>, <code>mount</code> and <code>umount</code> a disk. Through <code>/net</code> three of the five work. Through the network file system none do.</p>
+    </div>
+    <p class="quiet">A program is "refused on both" when its own machine and the other one give the same refusal. The ordinary user may not read a disk or trace the kernel on its own machine either. Through the network file system, <code>getfacl</code> and <code>setfacl</code> fail because it carries no access lists, and <code>getconf</code> is told a different limit on a name's length.</p>
+
+    <h3>An Intel brain and an ARM arm</h3>
+    <p>Arm was then a 64-bit ARM machine, with brain still Intel. 92 of the 97 programs work unchanged. Besides <code>mount</code> and <code>umount</code>, the three that differ are <code>stty</code>, <code>on</code> and <code>fdisk</code>, and they are right to: they print arm's own port speed and arm's own disk layout, as the same commands do on arm itself. The other way round, the ARM machine read the Intel machine's temperature sensor through <code>/net</code>.</p>
+    <p class="quiet">Five of six runs gave this. In the other one, the first after a run that was cut short, <code>mkdir -p</code> and <code>realpath</code> also failed with <q>Resource busy</q> until arm's server was started again. It didn't happen again, and its cause isn't found. The ARM machine was emulated in software, so this page gives no times from it.</p>
   </div>
 </section>
 
@@ -535,6 +563,8 @@ key brain
     <table class="versus">
       <thead><tr><th>From brain</th><th>The network file system</th><th>/net/arm</th></tr></thead>
       <tbody>
+        <tr><td>The 97 programs that work on a file or a device</td><td>89 work unchanged</td><td>95 work unchanged</td></tr>
+        <tr><td>The five of them that use a device</td><td>None works</td><td>Three work</td></tr>
         <tr><td>Read a 20 MB file</td><td>Same checksum</td><td>Same checksum</td></tr>
         <tr><td><code>stty</code> on arm's serial port</td><td><q>Not a terminal device</q></td><td>Prints the port's settings</td></tr>
         <tr><td>A device-control call</td><td><q>Inappropriate I/O control operation</q></td><td>Answered by arm's driver</td></tr>
@@ -542,7 +572,7 @@ key brain
         <tr><td>Wait for a published value to change</td><td>Never woken</td><td>Wakes at each new value</td></tr>
       </tbody>
     </table>
-    <p class="quiet">Tried on 14 November 2026 on the same two emulated machines. Publish and subscribe is QNX's open-source "QNX POSIX Publish Subscribe" service running on arm, with no code written for it here.</p>
+    <p class="quiet">Tried on 14 and 15 November 2026 on the same two emulated machines. Publish and subscribe is QNX's open-source "QNX POSIX Publish Subscribe" service running on arm, with no code written for it here.</p>
   </div>
 </section>
 
@@ -553,7 +583,7 @@ key brain
       <li><code>i2c-piix4</code> does single SMBus transactions and no block transfers, and it asks the chip when a transaction is over, with no interrupt. It was tried on the emulator's PIIX4 only, never on a real one.</li>
       <li><code>mount</code> doesn't work on a disk under <code>/net</code>. A file system is mounted by the driver of the disk it is on.</li>
       <li>A mapped file can't be written through the mapping, and two machines don't share memory. So cameras and sound, which hand data over in shared memory, are out.</li>
-      <li>Both machines must be the same processor type.</li>
+      <li>Both machines must order their bytes the same way. QNX 8.0's two processor types do, and an Intel brain with a 64-bit ARM arm was tried. A machine that orders its bytes the other way would not work.</li>
       <li>A program that looks a service up by name alone, with no path, doesn't find one on the other machine.</li>
       <li>A driver's own "send me an event later" commands don't cross. <code>ionotify()</code> does.</li>
       <li>It doesn't start programs on another machine.</li>
