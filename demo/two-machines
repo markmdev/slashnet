@@ -26,6 +26,9 @@ fi
 (umask 077; { cat "$run/demo.key"; printf '  port 7333\n  user qnxuser\n  allow ro /dev/sersensor1\n  allow rw /dev/ser1\n  allow rw /data/shared\n'; } > "$run/arm.keys")
 printf 'machine arm 10.77.7.2 7333 /etc/slashnet/arm.key\nuser qnxuser\n' > "$run/brain.conf"
 printf 'serve /etc/slashnet/keys 40\nuser qnxuser\n' > "$run/arm.conf"
+# Calls keep their priority up to 40, and a call is only as urgent as the network stack that brings it. io-sock runs at
+# priority 21 unless its config file says otherwise, so both machines start it at 41.
+printf 'qnx.priority="41"\n' > "$run/io-sock.conf"
 echo "This file is on arm's disk." > "$run/hello"
 
 # What goes onto each machine's disk: the two programs, the command, the settings file and its key.
@@ -35,7 +38,9 @@ for m in brain arm; do
 [perms=0555] bin/fwd=$bin/fwd
 [perms=0555] bin/srv=$bin/srv
 [perms=0555] bin/slashnet=$repo/slashnet
+[perms=0644] etc/io-sock.conf=$run/io-sock.conf
 EOF
+    echo '#define __IOSOCK_OPTIONS__ -o config=/system/etc/io-sock.conf' > "$run/$m/local/snippets/definitions.custom"
     # The one line in the machine's start-up that starts it.
     echo "slashnet start" > "$run/$m/local/snippets/post_start.custom"
 done

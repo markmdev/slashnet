@@ -80,7 +80,7 @@ QNX 8.0's kernel doesn't start on the newest Intel processors as QEMU passes the
    user slashnet                                           neither program runs as root
 
    # on brain, which uses them
-   machine arm 10.0.0.2 7333 /etc/slashnet/brain.key       arm's devices and files appear at /net/arm
+   machine arm 10.77.7.2 7333 /etc/slashnet/brain.key       arm's devices and files appear at /net/arm
    user slashnet
    ```
 
@@ -110,16 +110,18 @@ A forwarder holds one session with its server. When the other machine stops answ
 - A new open works as soon as the other machine answers. While it doesn't, an open fails within the same 3 seconds, with the error `connect()` gave: `ETIMEDOUT`, `EHOSTUNREACH`, or `ECONNREFUSED` when the machine is up and its server isn't. A key the server doesn't take is `EACCES`.
 - The owning machine closes the files of a forwarder that went away, so a port or a lock is not held for a machine that is gone.
 
-Both ends learn it from the kernel's own keep-alive on the session's first connection, not from a timer in a thread, so a busy processor on either side is not mistaken for a dead machine.
+Both ends learn it from TCP's keep-alive on the session's first connection, which the network stack, io-sock, answers by itself. No timer in a thread of ours decides it, so a machine busy with its own work is not mistaken for a dead one, as long as that work runs below io-sock's priority: see [Carried priority](#carried-priority).
+
+**A caller's own time limit.** A program that bounds a call itself, with `TimerTimeout()` before a `read()` or a signal that interrupts one, gets its answer when its limit runs out, whatever the link is doing: `EINTR`, which is what QNX's own serial driver answers on the same machine. The forwarder then interrupts the call on the other machine. If that call had already brought bytes back, they are kept and are the file's next read, so a reading isn't lost to a limit that ran out as it arrived. With arm's link cut, a read with a 10 ms limit came back after 11 ms; before this was built it came back when the link was declared dead, up to 3 seconds later. An open, and `select()` and `poll()`, still wait for that: see [Known gaps](#known-gaps).
 
 Both programs write what happens to the system log, and to their own stderr. Read it with `slog2info`:
 
 ```
-fwd  /net/arm: lost 10.0.0.2: it stopped answering. Files open there (3) return ESTALE until they are opened again
-fwd  /net/arm: can't reach 10.0.0.2 port 7333: Connection timed out
-fwd  /net/arm: 10.0.0.2 answers again
-srv  brain: 10.0.0.1 stopped answering. Closed the files it had open here (3)
-srv  brain: turned away 10.0.0.9: it doesn't hold this key
+fwd  /net/arm: lost 10.77.7.2: it stopped answering. Files open there (3) return ESTALE until they are opened again
+fwd  /net/arm: can't reach 10.77.7.2 port 7333: Connection timed out
+fwd  /net/arm: 10.77.7.2 answers again
+srv  brain: 10.77.7.1 stopped answering. Closed the files it had open here (3)
+srv  brain: turned away 10.77.7.9: it doesn't hold this key
 ```
 
 ## Who may do what: the owning machine decides
@@ -162,7 +164,7 @@ Neither program needs root. `slashnet start` starts both as the settings file's 
 **Under a QNX security policy.** `policy/forwarder.policy` and `policy/server.policy` are the rules for the two programs, to add to each machine's policy:
 
 ```
-on -T slashnet_fwd_t -u slashnet fwd -n arm -a 10.0.0.2 -k /etc/slashnet/brain.key
+on -T slashnet_fwd_t -u slashnet fwd -n arm -a 10.77.7.2 -k /etc/slashnet/brain.key
 on -T slashnet_srv_t -u slashnet srv -c 40
 ```
 
@@ -174,7 +176,7 @@ Each file ends with the rule that whatever runs `slashnet start` needs, to start
 **With no security policy**, give each program the one ability it needs at start; it denies and locks it for itself once it is running:
 
 ```
-on -u slashnet -A nonroot,allow,pathspace fwd -n arm -a 10.0.0.2 -k /etc/slashnet/brain.key
+on -u slashnet -A nonroot,allow,pathspace fwd -n arm -a 10.77.7.2 -k /etc/slashnet/brain.key
 on -u slashnet -A nonroot,allow,setuid:1000 -A nonroot,allow,setgid:1000 srv -c 40
 ```
 
@@ -502,6 +504,9 @@ On 14 November 2026, on the two emulated machines with no security policy, as ro
 - `stat` of a folder above a key's listed paths shows that folder's real owner, permissions and times.
 - A call that asks a driver to send the caller an event later (`ionotify()` is carried; a driver's own notify commands are not) doesn't work: the event can't cross.
 - A symbolic link can be read and removed through `/net`; its own owner and times can't be changed.
+- What a driver handed over in the moment the link was cut is lost: at most one read for each open file. The file is closed with its session, so there is nothing left to hand those bytes to. On a serial port that is one reading.
+- With the link dead, an open, `select()` and `poll()` come back when the link is declared dead (3 seconds, or `fwd -t`), not at the caller's own shorter limit. A call on a file that is already open does come back at the caller's limit.
+- A session's first connection, and each new connection after it, is answered at the server's own priority, because no caller's priority counts before the key is proven. A machine too busy above that priority to answer within `fwd -t` seconds counts as not there for a new session. Inside a session the forwarder keeps one proven connection ahead of need, so one more program at a time can start calling without waiting for a new one.
 
 ## Licence
 

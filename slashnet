@@ -18,7 +18,13 @@ bin=$(dirname "$0")
 setting() { sed -n "s/^$1[[:space:]][[:space:]]*//p" "$conf" 2>/dev/null; }
 
 # The names below keep clear of the shell's own words: ksh already has a "stop".
-halt() { slay -f fwd srv >/dev/null 2>&1; }
+# The programs run as another user, so under a security policy stopping them takes the signal:15 ability.
+halt() {
+    slay -f fwd srv 2>&1 | grep -q "not permitted" || return 0
+    echo "slashnet: may not stop the programs that are running here." >&2
+    echo "  Under a security policy, the type that runs this command needs the ability signal:15 (see policy/)." >&2
+    exit 1
+}
 
 begin() {
     [ -r "$conf" ] || { echo "slashnet: no settings file at $conf" >&2; exit 1; }
@@ -38,6 +44,14 @@ begin() {
         fi
     done
     setting serve | head -1 | while read keys priority; do
+        # A call is only as urgent as the network stack that brings it: io-sock runs at one priority of its own,
+        # read when it starts from its config file, and the machine's work above that priority holds every call up.
+        stack=$(sysctl -n qnx.priority 2>/dev/null)
+        if [ "$priority" ] && [ "$stack" ] && [ "$priority" -ge "$stack" ]; then
+            echo "slashnet: calls keep their priority up to $priority here, but this machine's network stack runs at $stack." >&2
+            echo "  Work on this machine at priority $stack or above delays every call, whatever its priority." >&2
+            echo "  Carry up to $((stack - 1)), or start io-sock with qnx.priority above $priority in its config file." >&2
+        fi
         if [ "$policy" ]; then on -T slashnet_srv_t $as "$bin/srv" -f "$keys" ${priority:+-c $priority} </dev/null >/tmp/slashnet.serving 2>&1 &
         else
             # The server becomes each key's user, so it may become those users and nobody else.
