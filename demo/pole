@@ -1,5 +1,5 @@
 #!/bin/bash
-# A pole that stands only while brain's calls keep their priority on arm.
+# A pole that stands or falls by the priority brain's calls get on arm.
 #
 #   demo/pole
 #
@@ -7,15 +7,18 @@
 # drawn in this terminal. Nothing in it is hardware; the serial line and everything from there on is real. brain
 # runs the controller, an ordinary program at priority 30 that reads and writes /net/arm/dev/sersensor1, and a
 # priority-5 copy of files to arm beside it. Six seconds in, arm's two processors get 8 seconds of arm's own work at
-# priority 15. This happens twice:
+# priority 15. This happens three times:
 #
 #   1. arm's server carries each caller's priority (srv -c 40): the pole stands.
 #   2. arm's server runs every call at its own priority, 10: the controller's calls wait behind arm's work, and
 #      the pole falls.
+#   3. arm's server runs every call at its own priority, and that is set to 40: the pole stands, and brain's copy
+#      runs above arm's work too.
 #
 # Needs what demo/two-machines needs, and python3 for the simulated machine. What it leaves in demo/run/: the
-# machine's state 100 times a second for each round (pole-carried.csv, pole-not-carried.csv), and both machines'
-# consoles (brain/console.log, arm/console.log), with arm's threads as pidin showed them while it was busy.
+# machine's state 100 times a second for each round (pole-carried.csv, pole-not-carried.csv, pole-set-high.csv), and
+# both machines' consoles (brain/console.log, arm/console.log), with arm's threads as pidin showed them while it
+# was busy.
 command -v python3 >/dev/null || { echo "python3 isn't installed: the simulated machine needs it." >&2; exit 1; }
 sensor_rights=rw
 sensor_options=-b115200
@@ -51,8 +54,8 @@ on brain "dd if=/dev/urandom of=/data/big bs=1024k count=20 2>/dev/null; until l
 until seen brain "arm is there"; do sleep 1; done
 
 threads="pidin -F '%N %p %J' | grep -E 'srv|hog|devc-sensor|io-sock' | sort | uniq -c | sort -k3 -n -r"
-round() {  # round <name for the files> <what arm's server is told>
-    on arm "slashnet stop; printf 'serve /etc/slashnet/keys $2\nuser qnxuser\n' > /data/var/etc/slashnet.conf; slashnet start"
+round() {  # round <name for the files> <the priority arm's server carries up to, or ""> [the server's own priority]
+    on arm "slashnet stop; printf 'serve /etc/slashnet/keys $2\nuser qnxuser\n' > /data/var/etc/slashnet.conf; ${3:+on -p $3 }slashnet start"
     sleep 3
     on brain "touch /data/copying; on -p 5 sh -c 'while [ -e /data/copying ]; do cp /data/big /net/arm/data/shared/big.copy; done' &"
     on brain "on -p 30 balance /net/arm/dev/sersensor1 &"
@@ -75,15 +78,21 @@ carried=$(grep -c "longest wait" "$run/brain/console.log")
 echo
 echo "2. arm runs every call at its server's own priority, 10. Nothing else has changed."
 round not-carried ""
+low=$(grep -c "longest wait" "$run/brain/console.log")
+echo
+echo "3. arm runs every call at its server's own priority again, and the server is started at 40."
+round set-high "" 40
 
 echo
-echo "arm's threads while it was busy, in round 1 and then in round 2: how many, whose, at what priority, in what state"
+echo "arm's threads while it was busy, in rounds 1, 2 and 3: how many, whose, at what priority, in what state"
 echo "(pidin, from demo/run/arm/console.log):"
 tr -d '\r' < "$run/arm/console.log" | awk '/^== threads$/ { show = 1; next } /^== end$/ { show = 0; print "" } show'
-echo "Brain's controller in round 1, its three seconds with the longest wait (demo/run/brain/console.log):"
+echo "Brain's controller, its three seconds with the longest wait in round 1 and then in round 3 (demo/run/brain/console.log):"
 grep "longest wait" "$run/brain/console.log" | head -n "$carried" | tr -d '\r' | sed 's/^# //' | sort -n -k8 | tail -3
 echo
-echo "arm's own work, in round 1 and then in round 2:"
+grep "longest wait" "$run/brain/console.log" | tail -n +"$((low + 1))" | tr -d '\r' | sed 's/^# //' | sort -n -k8 | tail -3
+echo
+echo "arm's own work, in rounds 1, 2 and 3:"
 grep 'processor-seconds' "$run/arm/console.log" | tr -d '\r' | sed 's/^# //'
 echo
-echo "The machine's state over time: demo/run/pole-carried.csv and demo/run/pole-not-carried.csv"
+echo "The machine's state over time: demo/run/pole-carried.csv, pole-not-carried.csv and pole-set-high.csv"
