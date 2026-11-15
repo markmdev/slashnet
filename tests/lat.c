@@ -29,7 +29,8 @@ static uint64_t now(void)
 static const char *shown(uint64_t ns)
 {
     static char text[32];
-    if (ns < 1000000000u) snprintf(text, sizeof text, "%.2f ms", ns / 1e6);
+    if (ns < 100000u) snprintf(text, sizeof text, "%.0f us", ns / 1e3);
+    else if (ns < 1000000000u) snprintf(text, sizeof text, "%.2f ms", ns / 1e6);
     else snprintf(text, sizeof text, "%.2f s", ns / 1e9);
     return text;
 }
@@ -65,7 +66,7 @@ int main(int argc, char **argv)
         t[i] = now() - a;
         if (t[i] > 1000000) slow1++;
         if (t[i] > 10000000) slow10++;
-        nanosleep(&gap, NULL);
+        if (gap_us) nanosleep(&gap, NULL);
     }
     qsort(t, (size_t)count, sizeof *t, by_value);
     printf("%d calls at priority %d: %d took over 1 ms, %d over 10 ms\n", count, prio, slow1, slow10);
