@@ -1,0 +1,9 @@
+#!/bin/bash
+# Sets what the temperature sensor on arm's I2C bus reads, in degrees, while demo/two-machines runs:
+#
+#   demo/set-temperature 30
+#
+# The sensor is QEMU's model of a TMP105, and this tells QEMU its temperature through arm's QEMU console.
+run=$(cd "$(dirname "$0")" && pwd)/run/arm
+[ -p "$run/qemu.in" ] && [ "$1" ] || { echo "usage: demo/set-temperature <degrees>, while demo/two-machines runs" >&2; exit 1; }
+awk -v degrees="$1" 'BEGIN { printf "qom-set /machine/peripheral/thermometer temperature %d\n", degrees * 1000 }' > "$run/qemu.in"

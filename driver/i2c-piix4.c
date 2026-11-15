@@ -54,6 +54,7 @@
 #define START 0x40
 enum { QUICK, BYTE, BYTE_DATA, WORD_DATA };     /* control, bits 2 to 4: the kind of transaction */
 
+#define QUICK_LOOKS 50
 #define PATIENCE_MS 50          /* SMBus lets a device hold the clock for 35 ms at most */
 
 struct bus {
@@ -64,7 +65,7 @@ struct bus {
 static i2c_status_t transact(struct bus *b, int kind, int read, uint8_t command, uint8_t *data)
 {
     uint8_t status;
-    int ms;
+    int looks;
 
     out8(b->port + STATUS, ENDED);      /* writing a status bit clears it */
     if (in8(b->port + STATUS) & BUSY) return I2C_STATUS_BUSY;
@@ -76,13 +77,16 @@ static i2c_status_t transact(struct bus *b, int kind, int read, uint8_t command,
     }
     out8(b->port + CONTROL, (uint8_t)(kind << 2 | START));
 
-    for (ms = 0; ((status = in8(b->port + STATUS)) & BUSY) || !(status & ENDED); ms++) {
-        if (ms == PATIENCE_MS) {
+    /* The chip says when it is done. It is asked every 20 microseconds for the first millisecond, then once a
+       millisecond. */
+    for (looks = 0; ((status = in8(b->port + STATUS)) & BUSY) || !(status & ENDED); looks++) {
+        if (looks == QUICK_LOOKS + PATIENCE_MS) {
             out8(b->port + CONTROL, KILL);
             out8(b->port + CONTROL, 0);
             return I2C_STATUS_BUSY;
         }
-        delay(1);
+        if (looks < QUICK_LOOKS) nanospin_ns(20000);
+        else delay(1);
     }
     out8(b->port + STATUS, ENDED);
     if (status & NO_ANSWER) return I2C_STATUS_DONE | I2C_STATUS_NACK;
@@ -137,6 +141,15 @@ static int piix4_set_slave_addr(void *hdl, unsigned int addr, i2c_addrfmt_t fmt)
     return 0;
 }
 
+/* The controller makes its own clock, slower than standard mode asks for at most, and has nothing to set. */
+static int piix4_set_bus_speed(void *hdl, unsigned int speed, unsigned int *ospeed)
+{
+    (void)hdl;
+    if (speed > 100000) { errno = EINVAL; return -1; }
+    if (ospeed) *ospeed = speed;
+    return 0;
+}
+
 static int piix4_abort(void *hdl, int rcvid)
 {
     struct bus *b = hdl;
@@ -167,23 +180,25 @@ static int piix4_version_info(i2c_libversion_t *version)
 
 static void *piix4_init(int argc, char *argv[])
 {
-    pci_bdf_t chip = pci_device_find(0, INTEL, PIIX4_POWER, PCI_CCODE_ANY);
     struct bus *b = calloc(1, sizeof *b);
+    pci_bdf_t chip;
     uint32_t base = 0;
     uint8_t config = 0;
 
     (void)argc;
     (void)argv;
     if (!b) return NULL;
-    if (chip == PCI_BDF_NONE) {
+    /* Port access comes first: QNX's PCI library reads a chip's configuration through ports too. */
+    if (ThreadCtl(_NTO_TCTL_IO_LEVEL, (void *)(uintptr_t)(_NTO_IO_LEVEL_1 | _NTO_TCTL_IO_LEVEL_INHERIT)) == -1) {
+        perror("i2c-piix4: may not use I/O ports");
+    } else if ((chip = pci_device_find(0, INTEL, PIIX4_POWER, PCI_CCODE_ANY)) == PCI_BDF_NONE) {
         fprintf(stderr, "i2c-piix4: no PIIX4 on this machine's PCI bus\n");
     } else if (pci_device_cfg_rd32(chip, SMBBA, &base) != PCI_ERR_OK || pci_device_cfg_rd8(chip, SMBHSTCFG, &config) != PCI_ERR_OK) {
         fprintf(stderr, "i2c-piix4: can't read the PIIX4's configuration\n");
     } else if (!(config & 1) || !(base & 0xfff0)) {
         fprintf(stderr, "i2c-piix4: the machine's firmware left the PIIX4's SMBus controller switched off\n");
-    } else if (ThreadCtl(_NTO_TCTL_IO_LEVEL, (void *)(uintptr_t)(_NTO_IO_LEVEL_1 | _NTO_TCTL_IO_LEVEL_INHERIT)) == -1
-               || (b->port = mmap_device_io(16, base & 0xfff0)) == (uintptr_t)MAP_FAILED) {
-        perror("i2c-piix4: can't get at the controller's ports");
+    } else if ((b->port = mmap_device_io(16, base & 0xfff0)) == (uintptr_t)MAP_FAILED) {
+        perror("i2c-piix4: can't map the controller's ports");
     } else {
         return b;
     }
@@ -208,6 +223,7 @@ int i2c_master_getfuncs(i2c_master_funcs_t *funcs, int tabsize)
     I2C_ADD_FUNC(i2c_master_funcs_t, funcs, recv, piix4_recv, tabsize);
     I2C_ADD_FUNC(i2c_master_funcs_t, funcs, abort, piix4_abort, tabsize);
     I2C_ADD_FUNC(i2c_master_funcs_t, funcs, set_slave_addr, piix4_set_slave_addr, tabsize);
+    I2C_ADD_FUNC(i2c_master_funcs_t, funcs, set_bus_speed, piix4_set_bus_speed, tabsize);
     I2C_ADD_FUNC(i2c_master_funcs_t, funcs, driver_info, piix4_driver_info, tabsize);
     I2C_ADD_FUNC(i2c_master_funcs_t, funcs, xfer, piix4_xfer, tabsize);
     return 0;

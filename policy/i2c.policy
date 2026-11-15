@@ -1,0 +1,42 @@
+# QNX security policy rules for i2c-piix4, the driver of the PIIX4's SMBus controller.
+#
+# Add these rules to the policy of the machine the bus is on, and start the driver as an ordinary user:
+#
+#     on -T i2c_piix4_t -u i2c i2c-piix4
+#
+# It starts as i2c_piix4_t, which may ask the PCI server where the controller is, use I/O ports and take the bus's
+# name, and nothing else. Once the driver has them, QNX's driver kit switches it to i2c_piix4_t__run, which holds no
+# rights at all.
+#
+# pci_server_t and slogger_t are the types the PCI server and the system log have in an image made by mkqnximage.
+# For another machine to reach the bus, add i2c_piix4_t to the channel_connect list in server.policy, and put these
+# rules above the server's: a type has to be declared before a rule names it.
+
+type i2c_piix4_t;
+type i2c_piix4_t__run;
+derive_type i2c_piix4_t run i2c_piix4_t__run;
+
+allow_attach i2c_piix4_t {
+    /dev/i2c0
+};
+
+# io:0 is the right to ask for port access.
+allow i2c_piix4_t self:ability {
+    nonroot
+    pathspace
+    public_channel
+    io:0
+    channel_connect:pci_server_t,slogger_t
+    prot_exec
+    map_fixed
+    settypeid:i2c_piix4_t__run
+};
+
+# Whatever starts the driver needs a rule of its own, as the server's starter does. This is what a root shell's type
+# needed in an image made by mkqnximage, to start it as user 1001:
+# allow user_root_t self:ability {
+#     settypeid:i2c_piix4_t
+#     spawn_setuid:1001
+#     spawn_setgid:1001
+#     gain_priv:pathspace,public_channel,channel_connect,io,settypeid
+# };

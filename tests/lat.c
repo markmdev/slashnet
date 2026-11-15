@@ -64,7 +64,7 @@ int main(int argc, char **argv)
     }
     if (optind >= argc) { fprintf(stderr, "usage: %s [-P priority] [-n count] [-i gap in us] [-t | -s address | -o] [-d] path\n", argv[0]); return 2; }
     if (prio && pthread_setschedprio(pthread_self(), prio)) { perror("priority"); return 1; }
-    if ((fd = open(argv[optind], O_RDONLY | O_NOCTTY)) == -1) { perror("open"); return 1; }
+    if ((fd = open(argv[optind], (i2c >= 0 ? O_RDWR : O_RDONLY) | O_NOCTTY)) == -1) { perror("open"); return 1; }
     if (!(t = malloc((size_t)count * sizeof *t))) return 1;
 
     for (i = 0; i < count; i++) {

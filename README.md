@@ -28,6 +28,9 @@ Type:  serial
 par=none bits=8 stopb=1 baud=57600 rows=0,0
 # cat /net/arm/data/shared/hello
 This file is on arm's disk.
+# isendrecv -n /net/arm/dev/i2c0 -a 0x50 0x10 0x2a      arm's I2C bus: write a byte to its memory-module chip
+# isendrecv -n /net/arm/dev/i2c0 -a 0x50 -l 1 0x10      and read it back
+Data recvd: 2ah
 # slashnet status
 /net/arm is 10.77.7.2 port 7333, with the key demo
 reachable: yes
@@ -38,7 +41,7 @@ open files: 0
 calls: 30, with no answer: 0
 ```
 
-`cat`, `stty` and `ls` are the stock programs: nothing on brain knows the network is there. The sensor's driver on arm, `devc-sensor`, is written with QNX's driver kit and knows nothing of the network either: [more below](#the-sensors-driver-made-with-qnxs-driver-kit). Leave with ctrl-a x, which stops both machines.
+`cat`, `stty`, `ls` and `isendrecv` are QNX's own programs: nothing on brain knows the network is there. Two drivers on arm are ours, written with QNX's driver kits, and know nothing of the network either: `i2c-piix4` for arm's I2C bus, which QNX 8.0 has no driver for, and `devc-sensor` for the serial port. [More below](#two-drivers-made-with-qnxs-driver-kits), with what each "sensor" really is. Leave with ctrl-a x, which stops both machines.
 
 Cut the link (`ifconfig vtnet0 down` on brain) and `ls -l /net` says so, without a wait:
 
@@ -202,17 +205,62 @@ io-sock -o config=/system/etc/io-sock.conf        # the file's one line: qnx.pri
 
 In an image made by mkqnximage that is one line, `#define __IOSOCK_OPTIONS__ -o config=/system/etc/io-sock.conf`, in `local/snippets/definitions.custom`; `demo/two-machines` does it for both machines. `slashnet start` checks the rule and says so when `-c` is not below io-sock's priority. The priority numbers under [Tried](#tried-on-14-and-15-november-2026) are with io-sock at 41 on both machines.
 
-## The sensor's driver, made with QNX's driver kit
+## Two drivers, made with QNX's driver kits
 
-`driver/devc-sensor.c` is the driver of the serial port arm's sensor is wired to: a 16550 UART driver written with QNX's Character I/O and UART driver kit, `libio-char` in the SDP. The kit's library answers the programs: open, read, write, `stty`, `select()` and the terminal's device-control calls. The driver is the part that touches the chip: its registers, its interrupt, and what `stty` asks of it. `make` builds it as `build/<arch>/devc-sensor`.
+Neither driver knows of slashnet, and nothing in slashnet knows of them. Once a key lists a driver's device, every machine that holds the key has it under `/net/arm/dev`, and a stock program there reaches the driver as one on arm does.
+
+### `i2c-piix4`: an I2C bus QNX 8.0 has no driver for
+
+A PC's oldest I2C bus is the SMBus of its Intel PIIX4 chip (82371AB). It is the bus QEMU's PC machine has, and the QNX SDP 8.0 comes with no driver for it: it has the kit and no I2C driver made with it. `driver/i2c-piix4.c` is one, written with QNX's I2C driver kit, `libi2c-master` in the SDP. The kit's library is the resource manager: it takes `/dev/i2c0` and answers the I2C device-control calls of `<hw/i2c.h>`. The driver is the part that touches the chip:
+
+- It asks the PCI server where the controller is (the firmware chooses its I/O ports) and whether it is switched on.
+- It runs one SMBus transaction for each call: send a byte, write a byte or a word, receive a byte, read a byte or a word, or the address alone. An SMBus controller can't put other shapes on the wire, and the driver answers those with an error.
+- It waits for the chip by asking it, not by interrupt: every 20 microseconds for the first millisecond, then once a millisecond, for 50 ms at most. A device that doesn't answer is an I/O error for the caller.
+
+```
+i2c-piix4 [the kit's own options, such as --u 1 for /dev/i2c1]
+```
+
+**What is on the bus.** Every QEMU PC machine has eight memory-module chips there (small EEPROMs, addresses 0x50 to 0x57), and the demo writes and reads one. For a sensor, QEMU has a model of Texas Instruments' TMP105 temperature sensor, which answers at address 0x48 with its temperature in register 0. Nothing measures anything: the temperature is a number you give QEMU at its console. QEMU leaves that model out of the PC machine's builds, the one Ubuntu ships included, so the sensor needs a QEMU built with one more line:
+
+```
+tar xf qemu-8.2.2.tar.xz && cd qemu-8.2.2          # from download.qemu.org
+echo 'CONFIG_I2C_DEVICES=y' >> configs/devices/i386-softmmu/default.mak
+mkdir build && cd build && ../configure --target-list=x86_64-softmmu --enable-kvm --disable-docs --disable-werror && ninja
+```
+
+`QEMU=<that build>/qemu-system-x86_64 demo/two-machines` then puts a TMP105 on arm's bus. On brain, `temperature /net/arm/dev/i2c0` prints it once a second, and `demo/set-temperature 30` on the host changes it:
+
+```
+# temperature /net/arm/dev/i2c0
+21.5 degrees
+21.5 degrees
+30.0 degrees
+```
+
+**Without root.** `/dev/i2c0` belongs to the user and group the driver runs as, and only they may use it, so run it as the user a key's calls run as, or in a group that user is in. Under a security policy, `policy/i2c.policy` gives the driver a type that may ask the PCI server, use I/O ports and take the bus's name, and nothing else; once it has them the kit switches it to a second type that holds no rights at all. With no policy it gets the same abilities at start:
+
+```
+on -T i2c_piix4_t -u i2c i2c-piix4
+on -u i2c -A nonroot,allow,pathspace -A nonroot,allow,public_channel -A nonroot,allow,io i2c-piix4
+```
+
+Either way the PCI server must let the driver's user read where the chips are. In an image made by mkqnximage that is two lines in the machine's start-up, the ones its own start-up has for the network stack, with the driver's user number:
+
+```
+chmod a+r /dev/shmem/pci/pci_db
+setfacl -m user:1001:rw /dev/shmem/pci/pci_hw /dev/shmem/pci/pci_sync
+```
+
+### `devc-sensor`: a second serial port
+
+`driver/devc-sensor.c` is a 16550 UART driver written with QNX's Character I/O and UART driver kit, `libio-char` in the SDP. QNX's own `devc-ser8250` drives the same chip: this one shows the kit used, not a chip QNX lacks. The kit's library answers the programs: open, read, write, `stty`, `select()` and the terminal's device-control calls. The driver is the part that touches the chip: its registers, its interrupt, and what `stty` asks of it. Its "sensor" is a stand-in: a shell loop on the host that writes a numbered line a second into the emulated port. `make` builds it as `build/<arch>/devc-sensor`.
 
 ```
 devc-sensor [the kit's own options, such as -b 9600] [port,irq]
 ```
 
 The port is in hex and the interrupt in decimal, as QNX's own serial drivers take them. The default is `2e8,5`, and the device is `/dev/sersensor1`.
-
-Nothing in the driver knows of slashnet, and nothing in slashnet knows of the driver. Once a key lists `/dev/sersensor1`, every machine that holds the key has the sensor at `/net/arm/dev/sersensor1`, and a stock `cat` or `stty` there reaches the driver as one on arm does.
 
 The driver needs no root either. Under a security policy, `policy/sensor.policy` gives it a type that may take the port, its interrupt and the device's name, and nothing else. Once it has them the kit switches it to a second type that holds no rights at all. With no policy, it gets the same abilities at start:
 
@@ -229,7 +277,7 @@ srv -K name
 fwd -n name -a address -k key-file [-p port] [-t seconds]
 ```
 
-`make` also builds the small test programs, in `build/<arch>/tests/`.
+`make` also builds the two drivers, and the small test programs in `build/<arch>/tests/`.
 
 ## Tried on 14 and 15 November 2026
 
@@ -259,7 +307,7 @@ Two QNX 8.0 machines in QEMU, brain (the user) and arm (the owner), both program
 | 32 processes, 50 files of 30,000 bytes each; 100 processes, 20 files of 4,000 bytes each (`tests/many`) | Every byte read back as written. |
 | One `write()` of 20 MB | Arrives whole, in pieces of 8 MB. |
 
-**Priority**, on 15 November, in the same setup with the sensor's driver below running and io-sock at 41 on both machines. From brain, 5,000 small device-control calls at priority 30 on arm's sensor, one every 2 ms. Meanwhile a priority-5 program on brain copies 20 MB files to arm through the same forwarder, and for 8 of those seconds arm's two processors are busy with arm's own work (`tests/hog`). The table has the worst of the 5,000 calls, and how much processor time arm's own work got in its 8 seconds: alone, with nothing arriving from brain, it gets 15.8 of 16 processor-seconds. Each case was run three times.
+**Priority**, on 15 November, in the same setup with the serial port's driver below running and io-sock at 41 on both machines. From brain, 5,000 small device-control calls at priority 30 on arm's sensor, one every 2 ms. Meanwhile a priority-5 program on brain copies 20 MB files to arm through the same forwarder, and for 8 of those seconds arm's two processors are busy with arm's own work (`tests/hog`). The table has the worst of the 5,000 calls, and how much processor time arm's own work got in its 8 seconds: alone, with nothing arriving from brain, it gets 15.8 of 16 processor-seconds. Each case was run three times.
 
 | How arm's server is started | arm's own work runs at | Worst urgent call | arm's own work got, of 16 |
 |---|---|---|---|
@@ -303,7 +351,7 @@ brain# lat -P 30 -n 1000000 -i 0 -d -t /net/arm/dev/sersensor1
 
 **The machines.** brain and arm are QEMU 8.2.2 guests with hardware virtualisation (KVM), two processors and 1 GB each, both on one AWS c8i.2xlarge host: an Intel Xeon 6975P-C with 8 virtual processors. The guests share that host with each other, so a worst case here is not a bound for real hardware, where it wants measuring again.
 
-**The sensor's driver**, on 15 November, in the same setup with one more serial port on arm and a stand-in sensor writing a line a second to it. The driver, the server and the forwarder each run as an ordinary user under its own policy type, the driver's from `policy/sensor.policy`.
+**The serial port's driver**, on 15 November, in the same setup with one more serial port on arm and the stand-in writing a line a second to it. The driver, the server and the forwarder each run as an ordinary user under its own policy type, the driver's from `policy/sensor.policy`.
 
 | From brain, with a key that lists `/dev/sersensor1` as `ro` | Result |
 |---|---|
@@ -311,6 +359,19 @@ brain# lat -P 30 -n 1000000 -i 0 -d -t /net/arm/dev/sersensor1
 | `cat /net/arm/dev/sersensor1` | The sensor's lines, one a second. |
 | `stty < /net/arm/dev/sersensor1` | `Type: serial`, 9600 baud, 8 bits, no parity: the settings as `devc-sensor` holds them. |
 | `echo x > /net/arm/dev/sersensor1` | Permission denied. |
+
+**The I2C driver**, on 15 November, in the same setup on a QEMU 8.2.2 built with the TMP105's model. The driver, the server and the forwarder each run as an ordinary user under its own policy type, the driver's from `policy/i2c.policy`.
+
+| From brain, with a key that lists `/dev/i2c0` as `rw` | Result |
+|---|---|
+| `isendrecv -n /net/arm/dev/i2c0 -a 0x48 -l 2 0`, QNX's own program | `15h 80h`, with the sensor set to 21.5 degrees: the device-control call crosses whole and arm's driver answers it. |
+| `temperature /net/arm/dev/i2c0` while the host sets the sensor from 21.5 to 30 | `21.5 degrees`, then `30.0 degrees` at the next reading. |
+| Write a byte to the memory-module chip at 0x50 and read it back | The byte written. This one works on any QEMU. |
+| Read from an address nothing answers at | Input/output error, as on arm itself. |
+| A read of four bytes, which the controller can't do | Input/output error, as on arm itself. |
+| The same with a key that lists `/dev/i2c0` as `ro` | Permission denied at the open: the call that reads a sensor is the call that could write to a chip. |
+| The priority test above with its 5,000 calls reading the temperature, arm's work at 15, three runs each | Server at 10: worst call 8.0 s, arm's work got 15.7 of 16. Server at 40, no `-c`: 1.4 to 1.7 ms and 11.2 to 11.5. With `-c 40`: 1.6 to 1.9 ms and 14.5. |
+| The same call timed with arm idle, 5,000 each | On arm itself the middle call takes 0.28 ms, nearly all of it the emulated chip's ports. From brain 0.9 to 1.0 ms, the slowest 1.5 to 1.7 ms. |
 
 **The plain delay**, on 15 November, in the same setup with arm idle and nothing else on the link: one million device-control calls on the sensor's device, one straight after another, at priority 30.
 
@@ -573,6 +634,7 @@ On 14 November 2026, on the two emulated machines with no security policy, as ro
 
 ## Known gaps
 
+- `i2c-piix4` does the SMBus transactions listed above and no block transfers, so a device that wants a longer message than a command and two bytes can't be used through it. It asks the chip whether a transaction is over; it takes no interrupt. It was tried on QEMU's PIIX4 only, never on a real one.
 - `mount` doesn't work on a disk under `/net`: a file system is mounted by the driver of the disk it is on. Mount it on the machine that has the disk, and use it through `/net`.
 - A mapped file can't be written through the mapping, and two machines don't share memory through one. Calls that carry an address in the caller's memory, and passing a file descriptor, can't cross a network either.
 - Both machines must be the same processor type: fields cross the wire as they sit in memory.
