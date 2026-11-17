@@ -48,7 +48,9 @@ static void set(int r, uint8_t value) { out8(sensor.port + r, value); }
 /* The speed and the shape of a character, from what stty left in the kit's device. */
 static void line_settings(void) {
     TTYDEV *tty = &sensor.tty;
+    tty->c_cflag &= ~OHFLOW;                           /* nothing here watches CTS, so stty isn't told that it does */
     unsigned divisor = CLOCK / 16 / (tty->baud ? tty->baud : 9600);
+    if (divisor == 0) divisor = 1;                     /* 115,200 baud is as fast as this chip goes */
     uint8_t shape = (tty->c_cflag & CSIZE) == CS5 ? 0 : (tty->c_cflag & CSIZE) == CS6 ? 1 : (tty->c_cflag & CSIZE) == CS7 ? 2 : 3;
     if (tty->c_cflag & CSTOPB) shape |= LC_STOP2;
     if (tty->c_cflag & PARENB) shape |= LC_PARITY | (tty->c_cflag & PARODD ? 0 : LC_EVEN);
@@ -61,7 +63,7 @@ static void line_settings(void) {
 /* Moves what the kit has queued for sending into the chip, as much as its buffer takes. */
 static void send(void) {
     TTYDEV *tty = &sensor.tty;
-    int held = (tty->flags & (OHW_PAGED | OSW_PAGED)) && !(tty->xflags & OSW_PAGED_OVERRIDE);
+    int held = (tty->flags & OSW_PAGED) && !(tty->xflags & OSW_PAGED_OVERRIDE);
     if (!held && (reg(LINE_STATUS) & LS_CAN_SEND)) {
         dev_lock(tty);
         for (int n = 0; n < FIFO && tty->obuf.cnt > 0; n++) {
@@ -128,7 +130,7 @@ static int serve_chip(void) {
 static int interrupted(message_context_t *ctp, int code, unsigned flags, void *handle) {
     (void)ctp, (void)code, (void)flags, (void)handle;
     int wake = serve_chip();
-    InterruptUnmask(sensor.irq, sensor.interrupt);
+    InterruptUnmask(0, sensor.interrupt);
     wake |= serve_chip();
     if (wake) iochar_send_event(&sensor.tty);
     return 0;
@@ -141,13 +143,13 @@ static int start_chip(void) {
     int me = message_connect(ttyctrl.dpp, MSG_FLAG_SIDE_CHANNEL);
     int pulse = pulse_attach(ttyctrl.dpp, MSG_FLAG_ALLOC_PULSE, 0, interrupted, NULL);
     if (me == -1 || pulse == -1) return -1;
-    if (ThreadCtl(_NTO_TCTL_IO_LEVEL, (void *)(uintptr_t)(_NTO_IO_LEVEL_1 | _NTO_TCTL_IO_LEVEL_INHERIT)) == -1) return -1;
+    if (ThreadCtl(_NTO_TCTL_IO_LEVEL, (void *)(uintptr_t)_NTO_IO_LEVEL_1) == -1) return -1;
     set(INT_ENABLE, 0);
     line_settings();
     set(FIFO_CTRL, 0x07);                              /* the chip's buffers on, and emptied */
     set(MODEM_CTRL, MC_DTR | MC_RTS | MC_INTERRUPTS);
     SIGEV_PULSE_INIT(&event, me, PRIORITY, pulse, 0);
-    sensor.interrupt = InterruptAttachEvent(sensor.irq, &event, _NTO_INTR_FLAGS_TRK_MSK);
+    sensor.interrupt = InterruptAttachEvent(sensor.irq, &event, 0);
     if (sensor.interrupt == -1) return -1;
     set(INT_ENABLE, INT_RECEIVED | INT_LINE);
     return 0;
@@ -183,7 +185,7 @@ int main(int argc, char **argv) {
     strcpy(tty->name, init.name);
     tty->baud = init.baud;
     tty->fifo = init.fifo;
-    tty->flags = EDIT_INSERT | LOSES_TX_INTR;
+    tty->flags = EDIT_INSERT;
     tty->c_cflag = init.c_cflag;
     tty->c_iflag = init.c_iflag;
     tty->c_lflag = init.c_lflag;
@@ -191,7 +193,7 @@ int main(int argc, char **argv) {
     tty->verbose = init.verbose;
     sensor.port = mmap_device_io(8, init.port);
     sensor.irq = init.intr;
-    if (sensor.port == (uintptr_t)MAP_FAILED
+    if (sensor.port == MAP_DEVICE_FAILED
         || ttc(TTC_INIT_CC, tty, 0) == -1
         || ttc(TTC_INIT_TTYNAME, tty, SET_NAME_NUMBER(1) | NUMBER_DEV_FROM_USER) == -1) {
         perror("devc-sensor");
