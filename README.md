@@ -297,6 +297,8 @@ devc-sensor [the kit's own options, such as -b 9600] [port,irq]
 
 The port is in hex and the interrupt in decimal, as QNX's own serial drivers take them. The default is `2e8,5`, and the device is `/dev/sersensor1`.
 
+It holds the other side back when its input buffer fills: the kit asks, and the driver lowers RTS. It has no output flow control, since nothing in it watches CTS, so `stty` shows `ohflow` off and it stays off.
+
 The driver needs no root either. Under a security policy, `policy/sensor.policy` gives it a type that may take the port, its interrupt and the device's name, and nothing else. Once it has them the kit switches it to a second type that holds no rights at all. With no policy, it gets the same abilities at start:
 
 ```
@@ -317,6 +319,8 @@ fwd -n name -a address -k key-file [-p port] [-t seconds]
 ## Tried on 14 and 15 November 2026
 
 Two QNX 8.0 machines in QEMU, brain (the user) and arm (the owner), both programs running as an ordinary user under an enforced security policy made from mkqnximage's own plus the two files in `policy/`.
+
+On 17 November, after six small fixes to the serial port's driver, every measured run that goes through that driver was made again: the priority cases, the long run, the plain delay and the pole. Their numbers below cover both days.
 
 | From brain, with a key for user `qnxuser` | Result |
 |---|---|
@@ -342,16 +346,16 @@ Two QNX 8.0 machines in QEMU, brain (the user) and arm (the owner), both program
 | 32 processes, 50 files of 30,000 bytes each; 100 processes, 20 files of 4,000 bytes each (`tests/many`) | Every byte read back as written. |
 | One `write()` of 20 MB | Arrives whole, in pieces of 8 MB. |
 
-**Priority**, on 15 November, in the same setup with the serial port's driver below running and io-sock at 41 on both machines. From brain, 5,000 small device-control calls at priority 30 on arm's sensor, one every 2 ms. Meanwhile a priority-5 program on brain copies 20 MB files to arm through the same forwarder, and for 8 of those seconds arm's two processors are busy with arm's own work (`tests/hog`). The table has the worst of the 5,000 calls, and how much processor time arm's own work got in its 8 seconds: alone, with nothing arriving from brain, it gets 15.8 of 16 processor-seconds. Each case was run three times.
+**Priority**, on 15 and 17 November, in the same setup with the serial port's driver below running and io-sock at 41 on both machines. From brain, 5,000 small device-control calls at priority 30 on arm's sensor, one every 2 ms. Meanwhile a priority-5 program on brain copies 20 MB files to arm through the same forwarder, and for 8 of those seconds arm's two processors are busy with arm's own work (`tests/hog`). The table has the worst of the 5,000 calls, and how much processor time arm's own work got in its 8 seconds: alone, with nothing arriving from brain, it gets 15.8 of 16 processor-seconds. Each case was run three times on each of the two days.
 
 | How arm's server is started | arm's own work runs at | Worst urgent call | arm's own work got, of 16 |
 |---|---|---|---|
 | At priority 10, no `-c`: every request runs at 10 | 15 | 8.0 s | 15.7 |
 | | 25 | 8.0 s | 15.8 |
-| At priority 40, no `-c`: every request runs at 40 | 15 | 2.5 to 2.7 ms | 11.6 to 11.8 |
-| | 25 | 2.4 to 2.8 ms | 12.4 |
-| With `-c 40`: every request runs at its caller's priority | 15 | 2.4 to 2.7 ms | 15.1 to 15.2 |
-| | 25 | 2.5 to 3.7 ms | 15.2 to 15.3 |
+| At priority 40, no `-c`: every request runs at 40 | 15 | 2.5 to 3.3 ms | 11.6 to 12.0 |
+| | 25 | 2.4 to 2.8 ms | 12.4 to 12.5 |
+| With `-c 40`: every request runs at its caller's priority | 15 | 2.3 to 3.3 ms | 15.1 to 15.2 |
+| | 25 | 2.3 to 3.7 ms | 15.1 to 15.3 |
 
 On the two machines, one case is:
 
@@ -361,18 +365,18 @@ brain# on -p 5 sh -c 'while :; do cp /data/big /net/arm/data/shared/big.copy; do
 brain# lat -P 30 -n 5000 -t /net/arm/dev/sersensor1    5,000 calls at priority 30, one every 2 ms
 ```
 
-Set low, the urgent call waits out arm's whole busy period. Set high, it gets through, and so does brain's priority-5 copy, which takes a quarter of the processor time from arm's own work. Carried, the urgent call gets through and the copy waits its turn: arm's work gives up 0.5 to 0.7 of its 15.8 processor-seconds, and about 4,000 urgent calls are answered in those 8 seconds. With arm idle the worst call was 2.5 ms, and the middle call takes 0.5 to 0.6 ms in every run of every case. No run lost the link.
+Set low, the urgent call waits out arm's whole busy period. Set high, it gets through, and so does brain's priority-5 copy, which takes a quarter of the processor time from arm's own work. Carried, the urgent call gets through and the copy waits its turn: arm's work gives up 0.5 to 0.7 of its 15.8 processor-seconds, and about 4,000 urgent calls are answered in those 8 seconds. With arm idle the worst call was 2.6 ms, and the middle call takes 0.5 to 0.6 ms in every run of every case. No run lost the link.
 
-**The pole** (`demo/pole`), on 15 November, on the demo's own two machines, which have no security policy. Three runs gave the same picture.
+**The pole** (`demo/pole`), on 15 and 17 November, on the demo's own two machines, which have no security policy. Three runs on each day gave the same picture.
 
 | | arm carries the caller's priority | arm's server at its own priority, 10 | arm's server at its own priority, set to 40 |
 |---|---|---|---|
 | The pole | Stood for the 22 seconds of the round, arm's 8 busy seconds among them. | Fell 0.8 to 0.9 s after arm got busy. | Stood for the 22 seconds. |
-| Commands from brain's controller | 100 or 101 in every second. The longest wait between two, in any second of any run: 12.0 ms, where 10 ms is the machine's own pace. | None while arm was busy. | 100 or 101 in every second. The longest wait: 12.5 ms. |
+| Commands from brain's controller | 100 or 101 in every second. The longest wait between two, in any second of any run: 12.0 ms, where 10 ms is the machine's own pace. | None while arm was busy. | 100 or 101 in every second. The longest wait: 13.6 ms. |
 | arm's threads while busy (`pidin`) | The server's thread for the controller at 30, or at 40 between two calls; arm's work at 15, running; the server's thread for the copy at 5, ready and waiting. | The server's threads at 10, ready and waiting; arm's work at 15, running. | All the server's threads at 40, the copy's among them; arm's work at 15, ready and waiting. |
-| arm's own work got, of 16 processor-seconds | 14.4 | 15.6 | 9.0 to 9.3 |
+| arm's own work got, of 16 processor-seconds | 14.4 to 14.5 | 15.6 | 9.0 to 9.4 |
 
-The third column was run three times more, later the same day, with the other two beside it: they came out as before. Set to 40 the pole stands as well as it does carried, and what differs is the bill. Carrying the priority cost arm's own work 1.2 of its processor-seconds. Setting the server high cost it 6.3 to 6.6, because brain's priority-5 copy then runs above arm's work too.
+The third column was run three times more, later on 15 November, with the other two beside it: they came out as before. Set to 40 the pole stands as well as it does carried, and what differs is the bill. Carrying the priority cost arm's own work 1.1 to 1.2 of its processor-seconds. Setting the server high cost it 6.2 to 6.6, because brain's priority-5 copy then runs above arm's work too.
 
 Two more fixed priorities sit on this path, as io-sock does on every path: the serial driver's own, 24 unless its options say otherwise, and the simulated machine's patience, 50 ms without a command before it stops pushing. arm's work at 24 or above would hold the serial driver back whatever the calls carry.
 
@@ -388,6 +392,8 @@ Two more fixed priorities sit on this path, as io-sock does on every path: the s
 | Slowest | 3.94 ms |
 
 140,741 calls took up to 0.5 ms, 858,615 from 0.5 to 1 ms, 135 from 1 to 2 ms, 509 from 2 to 5 ms, and none longer. The link was never declared dead, and 250 copies of the 20 MB file arrived meanwhile, the last with the same checksum as the file.
+
+That run is of 15 November. The same run on 17 November: middle call 0.55 ms, 99 in 100 within 0.74 ms, slowest 3.85 ms, none over 5 ms, across 48 busy periods again, with 249 copies arriving and the link never declared dead.
 
 The first run of this kind is what found the hold-up at the end of an answer, described under [Carried priority](#carried-priority): one call of its million took 8.0 s. To be sure of the cause it was made more likely, with busy periods of 1 second, 0.3 seconds apart, and four priority-5 copiers: of 400,000 calls across 182 busy periods, 6 waited a whole busy period. With the end of each answer sent at the waiting priority, the same run across 178 busy periods had none, and its slowest call took 3.6 ms.
 
@@ -421,14 +427,14 @@ brain# lat -P 30 -n 1000000 -i 0 -d -t /net/arm/dev/sersensor1
 | The priority test above with its 5,000 calls reading the temperature, arm's work at 15, three runs each | Server at 10: worst call 8.0 s, arm's work got 15.7 of 16. Server at 40, no `-c`: 1.4 to 1.7 ms and 11.2 to 11.5. With `-c 40`: 1.6 to 1.9 ms and 14.5. |
 | The same call timed with arm idle, 5,000 each | On arm itself the middle call takes 0.28 ms, nearly all of it the emulated chip's ports. From brain 0.9 to 1.0 ms, the slowest 1.5 to 1.7 ms. |
 
-**The plain delay**, on 15 November, in the same setup with arm idle and nothing else on the link: one million device-control calls on the sensor's device, one straight after another, at priority 30.
+**The plain delay**, on 15 and 17 November, in the same setup with arm idle and nothing else on the link: one million device-control calls on the sensor's device, one straight after another, at priority 30.
 
 | | Middle call | 99 in 100 within | Slowest |
 |---|---|---|---|
-| From brain, through `/net/arm/dev/sersensor1` | 0.74 ms | 1.00 ms | 4.43 ms |
-| On arm itself, on `/dev/sersensor1` | 0.03 ms | 0.08 to 0.09 ms | 1.78 to 1.89 ms |
+| From brain, through `/net/arm/dev/sersensor1` | 0.73 to 0.74 ms | 1.00 to 1.04 ms | 3.36 to 4.43 ms |
+| On arm itself, on `/dev/sersensor1` | 0.03 ms | 0.08 to 0.09 ms | 1.78 to 1.91 ms |
 
-So a call across the link costs about 0.7 ms more than the same call at home, on these emulated machines, and none of the million took 10 ms. The run on arm was made four times and the one from brain once.
+So a call across the link costs about 0.7 ms more than the same call at home, on these emulated machines, and no call of any run took 10 ms. On each of the two days the run on arm was made four times and the one from brain once.
 
 More than half of that is not the link. A processor with nothing to do sleeps, and with both machines idle each call first wakes one on each. The same calls, 30,000 each time:
 

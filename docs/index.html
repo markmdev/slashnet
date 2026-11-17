@@ -51,7 +51,7 @@ par=none bits=8 stopb=1 baud=57600 rows=0,0</pre>
     <div><b>93<small>of 97</small></b><p>Programs in the QNX 8.0 image that work on a file or a device, and work unchanged on the other machine's, as an ordinary user under a security policy. As root, 95.</p></div>
     <div><b>3<small>s</small></b><p>About 3 seconds from a cut link to a clean error in every waiting program. Nothing hangs, and nothing is reopened behind a program's back.</p></div>
   </div>
-  <p class="measured">Measured on 14 and 15 November 2026 on two emulated QNX 8.0 machines (QEMU) on one cloud computer. The times show the direction, not a bound.</p>
+  <p class="measured">Measured from 14 to 17 November 2026 on two emulated QNX 8.0 machines (QEMU) on one cloud computer. The times show the direction, not a bound.</p>
 </section>
 
 <section class="part" id="qnet">
@@ -177,7 +177,7 @@ par=none bits=8 stopb=1 baud=57600 rows=0,0</pre>
           <li><span class="work">arm's own work</span><small>15 or 25</small></li>
         </ul>
         <dl>
-          <div><dt>Worst urgent call</dt><dd><i class="quick"></i><b>2.8 ms</b></dd></div>
+          <div><dt>Worst urgent call</dt><dd><i class="quick"></i><b>3.3 ms</b></dd></div>
           <div><dt>arm's own work kept</dt><dd><i class="kept" style="--kept: 72.5%"></i><b>11.6<small>of 16</small></b></dd></div>
         </dl>
         <p><b>The priority-5 copy jumps the queue.</b> It takes a quarter of arm's own processor time.</p>
@@ -196,7 +196,7 @@ par=none bits=8 stopb=1 baud=57600 rows=0,0</pre>
         <p><b>Both hold.</b> The urgent call gets through, and the copy waits its turn.</p>
       </li>
     </ol>
-    <p class="quiet">Each box lists what runs first on arm, from the top. The urgent calls are 5,000 small device-control calls on the serial port's driver, <code>/net/arm/dev/sersensor1</code>, one every 2 ms. Arm's own work is counted in processor-seconds, of the 16 its two processors have in 8 seconds. Alone, with nothing arriving from brain, it gets 15.8. Each case ran three times with arm's work at priority 15 and three times with it at 25, and each number here is the worst of its six runs.</p>
+    <p class="quiet">Each box lists what runs first on arm, from the top. The urgent calls are 5,000 small device-control calls on the serial port's driver, <code>/net/arm/dev/sersensor1</code>, one every 2 ms. Arm's own work is counted in processor-seconds, of the 16 its two processors have in 8 seconds. Alone, with nothing arriving from brain, it gets 15.8. Each case ran six times with arm's work at priority 15 and six times with it at 25, and each number here is the worst of its twelve runs.</p>
 
     <div class="scale long" id="fig-scale">
       <div class="tally"><b>3.94 ms</b><span>The slowest of one million urgent calls, with the priority carried. Ten minutes, brain's priority-5 copy running throughout, and arm's own work starting and stopping 48 times.</span></div>
@@ -243,7 +243,7 @@ par=none bits=8 stopb=1 baud=57600 rows=0,0</pre>
           <g stroke="#15140f" stroke-width="1.5"><line x1="10" y1="126" x2="290.0" y2="126"/><line x1="10" y1="126" x2="10" y2="131"/><line x1="86.4" y1="126" x2="86.4" y2="131"/><line x1="188.2" y1="126" x2="188.2" y2="131"/><line x1="290.0" y1="126" x2="290.0" y2="131"/></g>
           <g class="mono" font-size="12" fill="#57544a"><text x="10" y="144">0</text><text x="86.4" y="144" text-anchor="middle">6 s</text><text x="188.2" y="144" text-anchor="middle">14 s</text><text x="290.0" y="144" text-anchor="end">22 s</text></g>
         </svg>
-        <p><b>The pole stands, and arm pays.</b> Brain's priority-5 copy runs above arm's work too. Arm's work gives up 6.3 to 6.6 processor-seconds.</p>
+        <p><b>The pole stands, and arm pays.</b> Brain's priority-5 copy runs above arm's work too. Arm's work gives up 6.2 to 6.6 processor-seconds.</p>
         <dl><div><dt>arm's own work kept</dt><dd><i class="kept" style="--kept: 56.3%"></i><b>9.0<small>of 16</small></b></dd></div></dl>
       </li>
       <li class="carried">
@@ -263,7 +263,7 @@ par=none bits=8 stopb=1 baud=57600 rows=0,0</pre>
         <dl><div><dt>arm's own work kept</dt><dd><i class="kept" style="--kept: 90%"></i><b>14.4<small>of 16</small></b></dd></div></dl>
       </li>
     </ol>
-    <p class="quiet">The machine is arithmetic on the host, not hardware. The serial line, arm's driver for it, the link and brain are what they are everywhere else on this page. Standing, the pole gets 100 or 101 commands from brain in every second, and the longest wait between two was 12.0 ms carried and 12.5 ms set high, where 10 ms is the machine's own pace. Three runs of each round gave the same picture, on the demo's own two machines, which have no security policy, and <code>demo/pole</code> runs all three rounds with one command. Two more fixed numbers sit on this path: the serial driver's own priority, 24, and the machine's patience, 50 ms without a command before it stops pushing.</p>
+    <p class="quiet">The machine is arithmetic on the host, not hardware. The serial line, arm's driver for it, the link and brain are what they are everywhere else on this page. Standing, the pole gets 100 or 101 commands from brain in every second, and the longest wait between two was 12.0 ms carried and 13.6 ms set high, where 10 ms is the machine's own pace. Three runs of each round on 15 November and three on 17 November gave the same picture, on the demo's own two machines, which have no security policy, and <code>demo/pole</code> runs all three rounds with one command. Two more fixed numbers sit on this path: the serial driver's own priority, 24, and the machine's patience, 50 ms without a command before it stops pushing.</p>
 
     <div class="rule">
       <h3>One rule: the network stack runs above every call</h3>
@@ -276,13 +276,13 @@ par=none bits=8 stopb=1 baud=57600 rows=0,0</pre>
       <tbody>
         <tr><td rowspan="2">At priority 10, nothing carried</td><td>15</td><td>8.0 s</td><td>15.7</td></tr>
         <tr><td>25</td><td>8.0 s</td><td>15.8</td></tr>
-        <tr><td rowspan="2">At priority 40, nothing carried</td><td>15</td><td>2.5 to 2.7 ms</td><td>11.6 to 11.8</td></tr>
-        <tr><td>25</td><td>2.4 to 2.8 ms</td><td>12.4</td></tr>
-        <tr><td rowspan="2">With <code>-c 40</code>, the caller's priority carried</td><td>15</td><td>2.4 to 2.7 ms</td><td>15.1 to 15.2</td></tr>
-        <tr><td>25</td><td>2.5 to 3.7 ms</td><td>15.2 to 15.3</td></tr>
+        <tr><td rowspan="2">At priority 40, nothing carried</td><td>15</td><td>2.5 to 3.3 ms</td><td>11.6 to 12.0</td></tr>
+        <tr><td>25</td><td>2.4 to 2.8 ms</td><td>12.4 to 12.5</td></tr>
+        <tr><td rowspan="2">With <code>-c 40</code>, the caller's priority carried</td><td>15</td><td>2.3 to 3.3 ms</td><td>15.1 to 15.2</td></tr>
+        <tr><td>25</td><td>2.3 to 3.7 ms</td><td>15.1 to 15.3</td></tr>
       </tbody>
     </table>
-    <p class="quiet">Measured on 15 November 2026, with the driver, the server and the forwarder each as an ordinary user under its own security policy type, and the link encrypted. With arm idle the worst call was 2.5 ms, and the middle call takes 0.5 to 0.6 ms in every run. The same test with the call that reads the temperature through <code>i2c-piix4</code>, arm's work at 15, three runs each: 8.0 s set low, 1.4 to 1.7 ms and 11.2 to 11.5 kept set high, 1.6 to 1.9 ms and 14.5 kept carried. The server never runs a request above the priority it was started to wait at (<code>-c</code>), so a caller can't claim more than the owning machine allows. The two machines are emulated with hardware virtualisation on one cloud computer, so a worst case here is not a bound for real hardware.</p>
+    <p class="quiet">Measured on 15 and 17 November 2026, with the driver, the server and the forwarder each as an ordinary user under its own security policy type, and the link encrypted. With arm idle the worst call was 2.6 ms, and the middle call takes 0.5 to 0.6 ms in every run. The same test with the call that reads the temperature through <code>i2c-piix4</code>, arm's work at 15, three runs each: 8.0 s set low, 1.4 to 1.7 ms and 11.2 to 11.5 kept set high, 1.6 to 1.9 ms and 14.5 kept carried. The server never runs a request above the priority it was started to wait at (<code>-c</code>), so a caller can't claim more than the owning machine allows. The two machines are emulated with hardware virtualisation on one cloud computer, so a worst case here is not a bound for real hardware.</p>
   </div>
 </section>
 
@@ -306,12 +306,12 @@ par=none bits=8 stopb=1 baud=57600 rows=0,0</pre>
     <table class="devices">
       <thead><tr><th>One million calls, one straight after another</th><th>From brain</th><th>On arm itself</th></tr></thead>
       <tbody>
-        <tr><td>The middle call</td><td>0.74 ms</td><td>0.03 ms</td></tr>
-        <tr><td>99 calls in 100 within</td><td>1.00 ms</td><td>0.08 to 0.09 ms</td></tr>
-        <tr><td>The slowest call</td><td>4.43 ms</td><td>1.78 to 1.89 ms</td></tr>
+        <tr><td>The middle call</td><td>0.73 to 0.74 ms</td><td>0.03 ms</td></tr>
+        <tr><td>99 calls in 100 within</td><td>1.00 to 1.04 ms</td><td>0.08 to 0.09 ms</td></tr>
+        <tr><td>The slowest call</td><td>3.36 to 4.43 ms</td><td>1.78 to 1.91 ms</td></tr>
       </tbody>
     </table>
-    <p class="quiet">Device-control calls on the serial port's driver at priority 30, on 15 November 2026, with each program under its own security policy type. None of the million calls from brain took 10 ms. The run on arm was made four times, and the run from brain once.</p>
+    <p class="quiet">Device-control calls on the serial port's driver at priority 30, on 15 and 17 November 2026, with each program under its own security policy type. No call of any run took 10 ms. On each of the two days the run on arm was made four times, and the run from brain once.</p>
     <p class="quiet">More than half of that 0.7 ms is not the link. A processor with nothing to do sleeps, and with both machines idle each call first wakes one on each. The same calls took 0.75 ms in the middle with both machines idle, 0.55 ms with arm's processors kept awake, and 0.29 ms with both machines' processors kept awake. That is why the long run's middle call under load, 0.56 ms, is shorter than the idle one: brain's copy keeps processors awake.</p>
   </div>
 </section>
