@@ -1,8 +1,4 @@
 #!/bin/bash
-# On the build machine, after sec-setup: reads whose answers come back after their callers gave up. Packets to b are
-# held 5 to 55 ms, and a program on a reads with a 40 ms limit, so about half its reads run into the limit while b
-# has already answered. Nothing may be lost, doubled or out of order: a file's reads must add up to the file, and
-# the sensor's readings must come in order with none missing.
 G() { timeout 300 ~/guest "$@" </dev/null; }
 G b "/data/slashnet stop; printf 'serve /etc/slashnet/keys 40\nuser user1\n' > /data/var/etc/slashnet.conf; /data/slashnet start; i=0; rm -f /data/shared/lines.txt; while [ \$i -lt 3000 ]; do echo \"line \$i of the file on arm\"; i=\$((i+1)); done > /data/shared/lines.txt; chmod 644 /data/shared/lines.txt; cksum < /data/shared/lines.txt"
 G a "/data/slashnet stop; /data/slashnet start; ls /net/b/dev/sersensor1 >/dev/null"

@@ -1,6 +1,4 @@
 #!/bin/bash
-# On the build machine, after sec-setup: the plain delay with b idle. One million device-control calls at priority 30
-# on b's sensor, one straight after another: from a through /net/b, then four times on b itself. Writes ~/plain-delay.log.
 cd ~
 exec > ~/plain-delay.log 2>&1
 G() { timeout 3000 ~/guest "$@" </dev/null; }

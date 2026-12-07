@@ -1,10 +1,4 @@
 #!/bin/bash
-# On the build machine: vms-sensor up|down — the two guests as vms.sh starts them, with one more serial port on b
-# (0x2e8, interrupt 5) that a stand-in sensor writes a line a second to, and on b's SMBus a TMP105 temperature sensor
-# at address 0x48. b's QEMU monitor is the socket mon.sock in its folder: `temp <degrees>` below sets the sensor.
-# The sensor is there only when the QEMU in use has the model: QEMU=<path> picks another QEMU.
-# SET=-plain uses the guests in ~/vm/qa-plain and qb-plain, which have no security policy.
-#   vms-sensor temp 31.5
 QEMU=${QEMU:-qemu-system-x86_64}
 if [ "$1" = temp ]; then
   printf 'qom-set /machine/peripheral/temp0 temperature %.0f\n' "$(echo "$2 * 1000" | bc)" | nc -q1 -U ~/vm/qb$SET/mon.sock >/dev/null

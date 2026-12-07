@@ -1,9 +1,4 @@
 #!/bin/bash
-# On the build machine, after sec-setup: one long run of the priority test, priority carried up to 40.
-#   long-run [calls]      default 1,000,000
-# From a: device-control calls at priority 30 on b's sensor, one straight after another, while a priority-5 program
-# on a copies 20 MB files to b through the same forwarder, and b's two CPUs are busy with its own work again and
-# again: 8 seconds at priority 15, 4 seconds idle, 8 seconds at priority 25, 4 seconds idle. Writes ~/long-run.log.
 cd ~
 exec > ~/long-run.log 2>&1
 G() { timeout ${LIMIT:-7000} ~/guest "$@" </dev/null; }

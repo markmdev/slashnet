@@ -89,7 +89,7 @@ par=none bits=8 stopb=1 baud=57600 rows=0,0</pre>
   <h2><span>02</span>How a call travels from brain to arm and back</h2>
   <div>
     <p>Two small programs, and no change to the kernel or the network stack. <code>fwd</code> runs on the machine that uses the devices, and <code>srv</code> on the machine that owns them.</p>
-    <p class="quiet">The driver drawn here is <code>i2c-piix4</code>, written for this entry with QNX's I2C driver kit, for a bus QNX 8.0 has no driver for. It knows nothing of the network, and slashnet knows nothing of it. QNX's own serial driver, <code>devc-ser8250</code>, is reached the same way.</p>
+    <p class="quiet">The driver drawn here is <code>i2c-piix4</code>, written for this entry with QNX's I2C driver kit, for the PIIX4 SMBus, which the x86_64 SDP has no driver for. It knows nothing of the network, and slashnet knows nothing of it. QNX's own serial driver, <code>devc-ser8250</code>, is reached the same way.</p>
 
     <figure class="call" id="fig-call">
       <div class="machine">
@@ -133,7 +133,7 @@ par=none bits=8 stopb=1 baud=57600 rows=0,0</pre>
     </div>
 
     <ul class="pair">
-      <li><b><code>i2c-piix4</code></b><strong>An I2C bus QNX 8.0 has no driver for.</strong> A PC's oldest I2C bus is the SMBus of Intel's PIIX4 chip. QNX 8.0 comes with the I2C driver kit and no driver made with it. This one is: the kit's library answers programs at <code>/dev/i2c0</code>, and the driver runs each transaction on the chip.</li>
+      <li><b><code>i2c-piix4</code></b><strong>An I2C bus the x86_64 SDP has no driver for.</strong> A PC's oldest I2C bus is the SMBus of Intel's PIIX4 chip. The QNX SDP 8.0 we installed for x86_64 has the I2C driver kit and no driver for this chip; board support packages for other boards carry I2C drivers for their own. This one is made with the kit: the kit's library answers programs at <code>/dev/i2c0</code>, and the driver runs each transaction on the chip.</li>
       <li><b><code>devc-sensor</code></b><strong>A second serial port.</strong> A 16550 serial driver written with QNX's Character I/O and UART driver kit. QNX's own <code>devc-ser8250</code> drives the same chip, so this one shows the kit used, not a chip QNX lacks. Its device is <code>/dev/sersensor1</code>.</li>
     </ul>
     <p class="quiet">Nothing here measures anything. The temperature sensor is the emulator's model of a TMP105, and its temperature is a number given to the emulator. That model needs a QEMU built with one more line of configuration. On a stock QEMU the demo writes and reads a memory chip on the same bus. The serial port's "sensor" is a stand-in that writes a numbered line a second. <code>temperature</code> is a small test program in this repository, and <code>isendrecv</code> below is QNX's own.</p>
@@ -313,7 +313,7 @@ par=none bits=8 stopb=1 baud=57600 rows=0,0</pre>
       </tbody>
     </table>
     <p class="quiet">Device-control calls on the serial port's driver at priority 30, on 15 and 17 November 2026, with each program under its own security policy type. No call of any run took 10 ms. On each of the two days the run on arm was made four times, and the run from brain once.</p>
-    <p class="quiet">More than half of that 0.7 ms is not the link. A processor with nothing to do sleeps, and with both machines idle each call first wakes one on each. The same calls took 0.75 ms in the middle with both machines idle, 0.55 ms with arm's processors kept awake, and 0.29 ms with both machines' processors kept awake. That is why the long run's middle call under load, 0.56 ms, is shorter than the idle one: brain's copy keeps processors awake.</p>
+    <p class="quiet">More than half of that 0.7 ms is not the link. A processor with nothing to do sleeps, and with both machines idle each call first wakes one on each. The same calls took 0.75 ms in the middle with both machines idle, 0.55 ms with arm's processors kept awake, and 0.29 ms with both machines' processors kept awake. That is why the long run's middle call under load, 0.55 ms, is shorter than the idle one: brain's copy keeps processors awake.</p>
   </div>
 </section>
 

@@ -1,6 +1,4 @@
 #!/bin/bash
-# On the build machine, after sec-setup: the three ways to set the server's priority, each a few times, with b's own
-# work at priority 15 and then at 25. Writes ~/three-cases.log.
 cd ~
 exec > ~/three-cases.log 2>&1
 echo "== b's own work alone, nothing from a"

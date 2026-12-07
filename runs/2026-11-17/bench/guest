@@ -1,5 +1,4 @@
 #!/bin/bash
-# On the build machine: guest a|b '<command>' runs a command in a QNX guest as root.
 n=$1; shift
 case $n in a) ip=10.77.0.10;; b) ip=10.77.0.11;; esac
 exec ssh -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -o LogLevel=ERROR -o ConnectTimeout=8 root@$ip "$@"

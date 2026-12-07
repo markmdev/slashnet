@@ -87,7 +87,7 @@ open files: 0
 calls: 30, with no answer: 0
 ```
 
-`cat`, `stty`, `ls` and `isendrecv` are QNX's own programs: nothing on brain knows the network is there. Two drivers on arm are ours, written with QNX's driver kits, and know nothing of the network either: `i2c-piix4` for arm's I2C bus, which QNX 8.0 has no driver for, and `devc-sensor` for the serial port. [More below](#two-drivers-made-with-qnxs-driver-kits), with what each "sensor" really is. Leave with ctrl-a x, which stops both machines.
+`cat`, `stty`, `ls` and `isendrecv` are QNX's own programs: nothing on brain knows the network is there. Two drivers on arm are ours, written with QNX's driver kits, and know nothing of the network either: `i2c-piix4` for arm's I2C bus, the PIIX4 SMBus, which the x86_64 SDP has no driver for, and `devc-sensor` for the serial port. [More below](#two-drivers-made-with-qnxs-driver-kits), with what each "sensor" really is. Leave with ctrl-a x, which stops both machines.
 
 ### A pole that stands or falls by the priority its calls get: one command
 
@@ -118,7 +118,7 @@ last command 1777 ms ago  arm's processors are BUSY with arm's own work
 =============================================================
 ```
 
-At the end it prints arm's threads as `pidin` showed them while arm was busy, and leaves the machine's state 100 times a second for each round in `demo/run/pole-carried.csv`, `pole-not-carried.csv` and `pole-set-high.csv`. [What it showed here](#tried-on-14-15-and-17-november-2026) is under "The pole". If a machine doesn't start, `demo/pole` stops and prints the end of both consoles.
+At the end it prints arm's threads as `pidin` showed them while arm was busy, and leaves the machine's state 100 times a second for each round in `demo/run/pole-carried.csv`, `pole-not-carried.csv` and `pole-set-high.csv`. [What it showed here](#tried-on-14-15-and-17-november-2026) is under "The pole". If a machine doesn't start or dies partway, `demo/pole` stops within seconds, prints the end of both consoles and leaves nothing running. `python3 -m unittest tests/pole_test.py` checks this on any host, with stand-ins for the two machines.
 
 Cut the link (`ifconfig vtnet0 down` on brain) and `ls -l /net` says so, without a wait:
 
