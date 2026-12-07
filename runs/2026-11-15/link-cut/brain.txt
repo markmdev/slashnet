@@ -1,0 +1,40 @@
+
+brain# cat /net/arm/dev/sersensor1
+reading 80 from arm's sensor
+reading 81 from arm's sensor
+reading 82 from arm's sensor
+reading 83 from arm's sensor
+cat: /net/arm/dev/sersensor1: Potentially recoverable i/o error
+brain# ls -l /net
+total 0
+d---------  1 qnxuser qnxuser 0 2026-11-15 18:37 arm
+brain# slashnet status
+/net/arm is 10.0.0.2 port 7333, with the key brain
+reachable: no: Connection timed out
+last answered: 2026-11-15 18:37:59
+sessions so far: 1
+connections: 0, 0 of them idle
+open files: 0
+calls: 74, with no answer: 1
+brain# cat /net/arm/dev/sersensor1
+reading 85 from arm's sensor
+reading 86 from arm's sensor
+reading 87 from arm's sensor
+reading 88 from arm's sensor
+reading 89 from arm's sensor
+reading 90 from arm's sensor
+reading 91 from arm's sensor
+reading 92 from arm's sensor
+reading 93 from arm's sensor
+reading 94 from arm's sensor
+reading 95 from arm's sensor
+reading 96 from arm's sensor
+reading 97 from arm's sensor
+reading 98 from arm's sensor
+reading 99 from arm's sensor
+reading 100 from arm's sensor
+reading 101 from arm's sensor
+reading 102 from arm's sensor
+reading 103 from arm's sensor
+
+brain# 

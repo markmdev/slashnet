@@ -1,0 +1,12 @@
+#!/bin/bash
+# On the build machine, after sec-setup: the plain delay with b idle. One million device-control calls at priority 30
+# on b's sensor, one straight after another: from a through /net/b, then four times on b itself. Writes ~/plain-delay.log.
+cd ~
+exec > ~/plain-delay.log 2>&1
+G() { timeout 3000 ~/guest "$@" </dev/null; }
+G b "/data/slashnet stop; printf 'serve /etc/slashnet/keys 40\nuser user1\n' > /data/var/etc/slashnet.conf; /data/slashnet start 2>&1 | head -3"
+G a "/data/slashnet stop; /data/slashnet start; ls /net/b/dev/sersensor1 >/dev/null || echo 'no sensor through /net'"
+echo "== from a, through /net/b"
+G a "cd /data; ./lat -P 30 -n 1000000 -i 0 -d -t /net/b/dev/sersensor1"
+for i in 1 2 3 4; do echo "== on b itself, run $i"; G b "cd /data; ./lat -P 30 -n 1000000 -i 0 -d -t /dev/sersensor1"; done
+echo "== done"

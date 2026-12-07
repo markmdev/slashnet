@@ -1,0 +1,8 @@
+#!/bin/bash
+# On the build machine: stops our programs in both guests and copies the built ones in.
+B=~/slashnet/build/x86_64
+for ip in 10.77.0.10 10.77.0.11; do
+  ssh -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -o LogLevel=ERROR root@$ip 'slay -f -s KILL fwd srv name_srv lat hog >/dev/null 2>&1; sleep 1'
+  scp -q -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -o LogLevel=ERROR $B/fwd $B/srv $B/tests/* root@$ip:/data/ || exit 1
+done
+echo pushed

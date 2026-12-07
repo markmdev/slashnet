@@ -1,0 +1,20 @@
+#!/bin/bash
+# On the build machine, after sec-setup: one long run of the priority test, priority carried up to 40.
+#   long-run [calls]      default 1,000,000
+# From a: device-control calls at priority 30 on b's sensor, one straight after another, while a priority-5 program
+# on a copies 20 MB files to b through the same forwarder, and b's two CPUs are busy with its own work again and
+# again: 8 seconds at priority 15, 4 seconds idle, 8 seconds at priority 25, 4 seconds idle. Writes ~/long-run.log.
+cd ~
+exec > ~/long-run.log 2>&1
+G() { timeout ${LIMIT:-7000} ~/guest "$@" </dev/null; }
+G b "/data/slashnet stop; printf 'serve /etc/slashnet/keys 40\nuser user1\n' > /data/var/etc/slashnet.conf; /data/slashnet start 2>&1 | head -3"
+G a "/data/slashnet stop; /data/slashnet start; ls /net/b/dev/sersensor1 >/dev/null || echo 'no sensor through /net'"
+G b "cd /data; touch busy; rm -f hog.log; nohup sh -c 'while [ -e /data/busy ]; do ./hog 8 15 2; sleep 4; ./hog 8 25 2; sleep 4; done > hog.log' >/dev/null 2>&1 </dev/null &"
+before=$(G a "slog2info | grep fwd | grep -c 'lost'")
+date +"started %T"
+G a "cd /data; touch run; nohup on -p 5 sh -c 'while [ -e /data/run ]; do cp /data/big /net/b/data/shared/big.copy; echo copied; done' >copy.log 2>&1 </dev/null &
+sleep 1; ./lat -P 30 -n ${1:-1000000} -i 0 -d -t /net/b/dev/sersensor1; rm run; sleep 3; echo \"copies finished meanwhile: \$(grep -c copied copy.log)\"; grep -v copied copy.log | head -3; cksum /data/big /net/b/data/shared/big.copy | cut -c1-40"
+date +"ended %T"
+G b "rm -f /data/busy; echo \"busy periods on b: \$(grep -c work /data/hog.log)\"; sysctl -n qnx.priority"
+echo "times the link was called lost during the run: $(( $(G a "slog2info | grep fwd | grep -c 'lost'") - before ))"
+echo "== done"

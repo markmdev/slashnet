@@ -1,0 +1,9 @@
+{"version": 2, "width": 100, "height": 28, "timestamp": 1794774592, "title": "arm", "env": {"TERM": "xterm-256color", "SHELL": "/bin/sh"}}
+[0.002, "o", "\r\r\narm# "]
+[1.004, "o", "head -1 /etc/slashnet.conf\r\r\n"]
+[1.015, "o", "serve /etc/slashnet/keys \r\narm# "]
+[12.404, "o", "hog 8 15 2 &\r\r\n[1] 946191\r\narm# "]
+[15.413, "o", "pidin -F '%N %p %J' | grep -E 'srv|hog' | sort | uniq -c | sort -k3 -n -r\r\r\n"]
+[15.441, "o", "      7 srv                 40r REPLY         \r\n      1 srv                 40r RECEIVE       \r\n      1 hog                 15r RUNNING       \r\n      1 hog                 15r READY         \r\n      1 hog                 15r JOIN          \r\n"]
+[15.457, "o", "arm# "]
+[20.436, "o", "8 s of work at priority 15 on 2 threads: got 11.06 of 16 processor-seconds\r\n"]

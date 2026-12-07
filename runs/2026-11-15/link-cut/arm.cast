@@ -1,0 +1,7 @@
+{"version": 2, "width": 100, "height": 28, "timestamp": 1794767873, "title": "arm", "env": {"TERM": "xterm-256color", "SHELL": "/bin/sh"}}
+[0.002, "o", "\r\r\narm# "]
+[1.003, "o", "slog2info -W -b srv\r\r\n"]
+[1.015, "o", "Nov 15 18:36:40.519                     srv.491546                           0  -----ONLINE-----\r\n"]
+[9.124, "o", "Nov 15 18:38:02.157                     srv.491546               events*     0  brain: 10.0.0.1 stopped answering. Closed the files it had open here (1)\r\n"]
+[22.75, "o", "Nov 15 18:38:15.888                     srv.491546               events      0  brain: 10.0.0.1 connected\r\n"]
+[29.117, "o", "\r\narm# "]

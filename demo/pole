@@ -44,14 +44,32 @@ trap 'kill $arm $brain $readers 2>/dev/null' EXIT
 
 on() { echo "$2" > "$run/$1/console.in"; }                  # on <machine> '<command>': types it at the machine's prompt
 seen() { grep -q "$2" "$run/$1/console.log" 2>/dev/null; }  # seen <machine> <text>: has its console printed it?
+wait_for() {
+    local limit=$1 what=$2 waited=0
+    shift 2
+    until "$@"; do
+        if ! kill -0 $arm 2>/dev/null || ! kill -0 $brain 2>/dev/null || [ $waited -ge $limit ]; then
+            echo "Stopped: $what didn't happen (waited ${waited} s)." >&2
+            for m in arm brain; do
+                echo "== the last lines of $m's console, demo/run/$m/console.log:" >&2
+                tail -n 25 "$run/$m/console.log" 2>/dev/null | tr -d '\r' >&2
+            done
+            exit 1
+        fi
+        sleep 1
+        waited=$((waited + 1))
+    done
+}
+both_started() { seen arm "Startup complete" && seen brain "Startup complete"; }
+work_reported() { [ "$(grep -c 'processor-seconds' "$run/arm/console.log")" -ge $rounds ]; }
 
 echo "Starting arm and brain..."
-until seen arm "Startup complete" && seen brain "Startup complete"; do sleep 1; done
+wait_for 300 "both machines starting" both_started
 sleep 2
 on arm ""; on brain ""
 # The quotes in the middle of the last word keep the typed command itself from being taken for its answer.
 on brain "dd if=/dev/urandom of=/data/big bs=1024k count=20 2>/dev/null; until ls /net/arm/dev/sersensor1 >/dev/null 2>&1; do sleep 1; done; echo arm is the''re"
-until seen brain "arm is there"; do sleep 1; done
+wait_for 120 "brain reaching /net/arm/dev/sersensor1" seen brain "arm is there"
 
 threads="pidin -F '%N %p %J' | grep -E 'srv|hog|devc-sensor|io-sock' | sort | uniq -c | sort -k3 -n -r"
 round() {  # round <name for the files> <the priority arm's server carries up to, or ""> [the server's own priority]
@@ -66,7 +84,7 @@ round() {  # round <name for the files> <the priority arm's server carries up to
     python3 "$repo/demo/pole-machine" "$run/arm/sensor.in" "$run/arm/sensor.out" --seconds 22 --busy 6:8 --draw --log "$run/pole-$1.csv" || true
     rounds=$((rounds + 1))
     # arm's work says how much processor time it got when its 8 seconds are over.
-    until [ "$(grep -c 'processor-seconds' "$run/arm/console.log")" -ge $rounds ]; do sleep 1; done
+    wait_for 60 "arm's work reporting its processor time" work_reported
     on brain "rm /data/copying; slay -f balance"
     sleep 2
 }

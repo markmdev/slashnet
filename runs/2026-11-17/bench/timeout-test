@@ -1,0 +1,8 @@
+#!/bin/bash
+# On the build machine: a program on a opens b's quiet serial port, b's cable is pulled, and the program then reads
+# four times with its own 10 ms limit. Shows how long each read really took.
+./guest a "cd /data; nohup ./timeout /net/b/dev/ser2 10 4 4 > timeout.log 2>&1 </dev/null &"
+sleep 2; sudo ip link set tap1 down; echo "cable out"
+sleep 9; sudo ip link set tap1 up; echo "cable in"
+sleep 3
+./guest a "cat /data/timeout.log; slog2info | grep fwd | tail -2 | cut -c60-; pidin -p fwd -F '%I %B' | grep -c .; ls /net/b/dev | head -3"

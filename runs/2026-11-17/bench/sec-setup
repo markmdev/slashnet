@@ -1,0 +1,16 @@
+#!/bin/bash
+# On the build machine, with the enforcing guests in ~/vm/qa and ~/vm/qb: boots both, puts the built programs in,
+# starts the two kit-built drivers on b under their policy types, and makes the key. The network stacks' priority is
+# built into the images (41).
+G() { timeout 90 ~/guest "$@" </dev/null; }
+C="scp -q -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -o LogLevel=ERROR"
+~/net-up.sh >/dev/null; ~/vms-sensor up; ~/push
+for ip in 10.77.0.10 10.77.0.11; do $C ~/slashnet/slashnet root@$ip:/data/; done
+$C ~/slashnet/build/x86_64/devc-sensor ~/slashnet/build/x86_64/i2c-piix4 ~/qnx800/target/qnx/x86_64/bin/isendrecv root@10.77.0.11:/data/
+$C ~/qnx800/target/qnx/x86_64/bin/isendrecv root@10.77.0.10:/data/
+for n in a b; do G $n 'echo "$(hostname): network stack at priority $(sysctl -n qnx.priority), policy $( [ -e /proc/boot/secpol.bin ] && echo enforced || echo none)"'; done
+G b "mkdir -p /data/shared; chown 1000:1000 /data/shared; cd /data; on -T devc_sensor_t -u 1001:1001 ./devc-sensor >/data/sensor.err 2>&1 </dev/null; sleep 1; cat /data/sensor.err; ls -l /dev/sersensor1 | cut -c1-70; on -T i2c_piix4_t -u 1001:1001 ./i2c-piix4 >/data/i2c.err 2>&1 </dev/null; sleep 1; cat /data/i2c.err; chmod 666 /dev/i2c0; ls -l /dev/i2c0 | cut -c1-70; /data/slashnet stop; rm -rf /data/var/etc/slashnet /data/var/etc/slashnet.conf; printf 'serve /etc/slashnet/keys 40\nuser user1\n' > /data/var/etc/slashnet.conf; /data/slashnet key brain 7333 qnxuser ro /dev/sersensor1 rw /dev/i2c0 rw /dev/ser1 rw /data/shared >/dev/null"
+$C root@10.77.0.11:/data/var/etc/slashnet/brain.key /tmp/brain.key
+G a "/data/slashnet stop; rm -rf /data/var/etc/slashnet /data/var/etc/slashnet.conf; mkdir -p /data/var/etc/slashnet"
+$C /tmp/brain.key root@10.77.0.10:/data/var/etc/slashnet/brain.key; rm -f /tmp/brain.key
+G a "chown -R 1001:1001 /data/var/etc/slashnet; chmod 600 /data/var/etc/slashnet/brain.key; printf 'machine b 10.77.0.11 7333 /etc/slashnet/brain.key\nuser user1\n' > /data/var/etc/slashnet.conf; dd if=/dev/urandom of=/data/big bs=1024k count=20 >/dev/null 2>&1; ls -l /data/big | cut -c1-60"

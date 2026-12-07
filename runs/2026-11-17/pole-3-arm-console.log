@@ -1,0 +1,97 @@
+c[?7l[2J[0mSeaBIOS (version 1.16.3-debian-1.16.3-2)
+
+
+iPXE (https://ipxe.org) 00:03.0 CA00 PCI2.10 PnP PMM+3EFCAD80+3EF0AD80 CA00
+Press Ctrl-B to configure iPXE (PCI 00:03.0)...                                                                               
+
+
+Booting from ROM..
+non UEFI or UEFI+CSM boot
+ACPI table not found (0x4746434d)
+overriding mask for controller 2, vector_base 0
+---> Starting slogger2
+---> Starting PCI Services
+---> Starting fsevmgr
+# ---> Starting devb
+---> Mounting file systems
+Path=0 ---> Mounting file systems
+- Intel 82371SB
+ target=0 lun=0     Direct-Access(0) -          QEMU HARDDISK    Rev: 2.5+
+Path=1 - Intel 82371SB
+ target=0 lun=0            CD-ROM(5) - QEMU     QEMU DVD-ROM     Rev: 2.5+
+---> Starting Networking
+ifconfig: WARNING: setting interface address without mask is deprecated,
+default mask may not be correct.
+---> Starting sshd
+---> Starting misc
+
+To exit QEMU, type <ctrl>a x
+
+[?7hProcess count:28
+Startup complete
+QNX arm 8.0.0 2026/10/30-09:10:05EDT x86pc x86_64
+
+# slashnet stop; printf 'serve /etc/slashnet/keys 40\nuser qnxuser\n' > /data/var/etc/slashnet.conf; slashnet start
+# on -p 20 sh -c "hog 8 15 2 & sleep 3; echo; echo == threads; pidin -F '%N %p %J' | grep -E 'srv|hog|devc-sensor|io-sock' | sort | uniq -c | sort -k3 -n -r; echo == end" &
+[1] 905218
+# 
+== threads
+      1 devc-sensor        254i INTR          
+     17 io-sock             41r SEM           
+     15 io-sock             41r RECEIVE       
+      8 io-sock             41r CONDVAR       
+      3 io-sock             41r INTR          
+      2 io-sock             41r SIGWAITINFO   
+      4 srv                 40r REPLY         
+      1 devc-sensor         30r RECEIVE       
+      1 hog                 15r RUNNING       
+      1 hog                 15r READY         
+      1 hog                 15r JOIN          
+      2 srv                 10r REPLY         
+      1 srv                 10r RECEIVE       
+      1 srv                  5r READY         
+== end
+8 s of work at priority 15 on 2 threads: got 14.42 of 16 processor-seconds
+slashnet stop; printf 'serve /etc/slashnet/keys \nuser qnxuser\n' > /data/var/etc/slashnet.conf; slashnet start
+[1] + Done                 on -p 20 sh -c "hog 8 15 2 & sleep 3; echo; ech
+# on -p 20 sh -c "hog 8 15 2 & sleep 3; echo; echo == threads; pidin -F '%N %p %J' | grep -E 'srv|hog|devc-sensor|io-sock' | sort | uniq -c | sort -k3 -n -r; echo == end" &
+[1] 1241090
+# 
+== threads
+      1 devc-sensor        254i INTR          
+     17 io-sock             41r SEM           
+     16 io-sock             41r RECEIVE       
+      7 io-sock             41r CONDVAR       
+      3 io-sock             41r INTR          
+      2 io-sock             41r SIGWAITINFO   
+      1 devc-sensor         24r RECEIVE       
+      1 hog                 15r RUNNING       
+      1 hog                 15r READY         
+      1 hog                 15r JOIN          
+      5 srv                 10r REPLY         
+      2 srv                 10r READY         
+      1 srv                 10r RECEIVE       
+== end
+8 s of work at priority 15 on 2 threads: got 15.58 of 16 processor-seconds
+slashnet stop; printf 'serve /etc/slashnet/keys \nuser qnxuser\n' > /data/var/etc/slashnet.conf; on -p 40 slashnet start
+[1] + Done                 on -p 20 sh -c "hog 8 15 2 & sleep 3; echo; ech
+# on -p 20 sh -c "hog 8 15 2 & sleep 3; echo; echo == threads; pidin -F '%N %p %J' | grep -E 'srv|hog|devc-sensor|io-sock' | sort | uniq -c | sort -k3 -n -r; echo == end" &
+[1] 1581058
+# 
+== threads
+      1 devc-sensor        254i INTR          
+     17 io-sock             41r SEM           
+     14 io-sock             41r RECEIVE       
+      8 io-sock             41r CONDVAR       
+      2 io-sock             41r SIGWAITINFO   
+      2 io-sock             41r INTR          
+      1 io-sock             41r RUNNING       
+      1 io-sock             41r READY         
+      7 srv                 40r REPLY         
+      1 srv                 40r RECEIVE       
+      1 devc-sensor         40r RECEIVE       
+      1 hog                 15r RUNNING       
+      1 hog                 15r READY         
+      1 hog                 15r JOIN          
+== end
+8 s of work at priority 15 on 2 threads: got 9.21 of 16 processor-seconds

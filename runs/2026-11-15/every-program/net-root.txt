@@ -1,0 +1,205 @@
+
+brain# compat/run /net/arm/data/compat /net/arm/dev/ser1 /net/arm/dev/hd0
+ability            nothing to try     takes no file or device
+arp                nothing to try     takes no file or device
+ascii              nothing to try     takes no file or device
+awk                works              
+base64             works              
+basename           nothing to try     takes no file or device
+bc                 works              
+bsdtar             not tried          can't start in this image: its library libzstd.so.1 isn't in it
+bunzip2            works              
+bzcat              works              
+cal                nothing to try     takes no file or device
+cat                works              
+chgrp              works              
+chkqnx6fs          not tried          checks a disk that isn't in use; the test machines' disks all are
+chmod              works              
+chown              works              
+cksum              works              
+cleanup_tmp        not tried          a start-up script of the image
+clear              nothing to try     takes no file or device
+cmp                works              
+comm               works              
+copy_settings.sh   not tried          a start-up script of the image
+cp                 works              
+cpio               works              
+crc32              works              
+curl               works              
+cut                works              
+date               works              
+dd                 works              
+devb-eide          not tried          a driver
+devb-loopback      not tried          a driver
+devb-umass         not tried          a driver
+devc-pty           not tried          a driver
+devc-ser8250       not tried          a driver
+df                 works              
+dhcpcd             not tried          a network service
+diff               works              
+dirname            nothing to try     takes no file or device
+dos2unix           works              
+du                 works              
+dumper             not tried          a system service
+echo               nothing to try     takes no file or device
+egrep              works              
+env                nothing to try     takes no file or device
+expand             works              
+expr               nothing to try     takes no file or device
+false              nothing to try     takes no file or device
+fdisk              works              
+fgrep              works              
+file               works              
+find               works              
+fmt                works              
+fs-nfs3            not tried          a file system service
+fsevmgr            not tried          a system service
+fullpath           works              
+gawk               works              
+getconf            works              
+getfacl            works              
+grep               works              
+groups             nothing to try     takes no file or device
+gunzip             works              
+gzip               works              
+hd                 works              
+head               works              
+hexdump            works              
+hogs               nothing to try     takes no file or device
+hostname           nothing to try     takes no file or device
+id                 nothing to try     takes no file or device
+if_up              nothing to try     takes no file or device
+ifconfig           nothing to try     takes no file or device
+ifmcstat           nothing to try     takes no file or device
+ifwatchd           not tried          a network service
+install            works              
+io-sock            not tried          a driver
+io-usb-otg         not tried          a driver
+iperf2             nothing to try     takes no file or device
+iperf3             nothing to try     takes no file or device
+ksh                works              
+ldd                works              
+less               works              
+link               works              
+ln                 works              
+login              not tried          asks for a password at a terminal
+logname            nothing to try     takes no file or device
+ls                 works              
+md5sum             works              
+mkdir              works              
+mkdosfs            not tried          formats a disk
+mkfifo             works              
+mktemp             works              
+more               works              
+mount              doesn't work       a file system is mounted by the driver of the disk it is on, and to that driver a path under /net is not a disk. Mount it on the machine that has the disk
+mount_fs.sh        not tried          a start-up script of the image
+mqueue             not tried          a system service
+mv                 works              
+ndp                nothing to try     takes no file or device
+netstat            nothing to try     takes no file or device
+nl                 works              
+nohup              nothing to try     takes no file or device
+ntp-keygen         nothing to try     takes no file or device
+ntpd               not tried          a network service
+ntpdate            nothing to try     takes no file or device
+ntpq               nothing to try     takes no file or device
+od                 works              
+on                 works              
+openssl            works              
+passwd             not tried          asks for a password at a terminal
+paste              works              
+patch              works              
+pci-server         not tried          a system service
+pci-tool           nothing to try     takes no file or device
+pdebug             not tried          a debugger's service
+pfctl              nothing to try     takes no file or device
+pidin              nothing to try     takes no file or device
+ping               nothing to try     takes no file or device
+pipe               not tried          a system service
+printenv           nothing to try     takes no file or device
+printf             nothing to try     takes no file or device
+procnto-smp-instr  not tried          the kernel
+pwd                works              
+qconn              not tried          a debugger's service
+random             not tried          a system service
+readlink           works              
+realpath           works              
+rm                 works              
+rmdir              works              
+route              nothing to try     takes no file or device
+rtc                nothing to try     takes no file or device
+scp                works              
+secpol             nothing to try     takes no file or device
+secpolmonitor      nothing to try     takes no file or device
+sed                works              
+seq                nothing to try     takes no file or device
+setconf            nothing to try     takes no file or device
+setfacl            works              
+setkey             nothing to try     takes no file or device
+sftp-server        not tried          a network service
+sh                 works              
+sha1sum            works              
+showmount          nothing to try     takes no file or device
+shutdown           not tried          turns the machine off
+slay               nothing to try     takes no file or device
+sleep              nothing to try     takes no file or device
+slog2info          nothing to try     takes no file or device
+slogger2           not tried          a system service
+sntp               nothing to try     takes no file or device
+sockstat           nothing to try     takes no file or device
+sort               works              
+split              works              
+sqlite3            not tried          can't start in this image: its library libsqlite3.so.1 isn't in it
+ssh                nothing to try     takes no file or device
+ssh-keygen         works              
+sshd               not tried          a network service
+sshd-auth          not tried          a network service
+sshd-session       not tried          a network service
+start_net.sh       not tried          a start-up script of the image
+startup.sh         not tried          a start-up script of the image
+stat               works              
+strings            works              
+stty               works              
+su                 not tried          asks for a password at a terminal
+sync               nothing to try     takes no file or device
+sysctl             nothing to try     takes no file or device
+tail               works              
+tar                works              
+tcpdump            nothing to try     takes no file or device
+tee                works              
+test               works              
+time               nothing to try     takes no file or device
+timeout            nothing to try     takes no file or device
+top                not tried          draws on a terminal
+touch              works              
+toybox             works              
+tr                 works              
+tracelogger        works              
+traceroute         nothing to try     takes no file or device
+traceroute6        nothing to try     takes no file or device
+true               nothing to try     takes no file or device
+truncate           works              
+tty                nothing to try     takes no file or device
+umount             doesn't work       as mount
+uname              nothing to try     takes no file or device
+uniq               works              
+unix2dos           works              
+unlink             works              
+usb                nothing to try     takes no file or device
+use                works              
+uudecode           works              
+uuencode           works              
+uuidgen            nothing to try     takes no file or device
+vi                 not tried          draws on a terminal
+waitfor            works              
+wc                 works              
+which              nothing to try     takes no file or device
+whoami             nothing to try     takes no file or device
+xargs              works              
+xxd                works              
+yes                nothing to try     takes no file or device
+zcat               works              
+
+199 programs. 97 work on a file or a device: 95 work unchanged on the other machine's, 2 don't.
+62 take no file or device. 40 were not tried. 0 are not in the list.
+brain# 

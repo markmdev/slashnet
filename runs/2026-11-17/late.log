@@ -1,0 +1,13 @@
+3226763667 85890
+== a file: every read of 256 bytes with a 40 ms limit
+1291 reads ran into the limit, the slowest back after 41.3 ms
+bytes read: 53504
+the same as the start of the file
+== the sensor: 500 reads with a 40 ms limit, after 8 readings were left to wait
+473 reads ran into the limit, the slowest back after 41.3 ms
+88
+lines that are not a whole reading: 0
+reading 2304 from the sensor
+reading 2391 from the sensor
+      events      0  /net/b: lost 10.77.0.11: its server closed the connection. Files open there (0) return ESTALE until they are opened agai
+      events*     0  /net/b: 10.77.0.11 answers

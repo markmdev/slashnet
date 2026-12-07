@@ -1,0 +1,71 @@
+== from a, through /net/b
+1000000 calls at priority 30: 12824 took over 1 ms, 0 over 10 ms
+fastest 0.31 ms, middle 0.73 ms, 99 in 100 within 1.04 ms
+slowest 3.36 ms
+999 in 1,000 within 1.36 ms, 9,999 in 10,000 within 2.49 ms, 99,999 in 100,000 within 2.83 ms
+up to 0.25 ms: 0
+up to 0.5 ms: 3135
+up to 1 ms: 984041
+up to 2 ms: 12223
+up to 5 ms: 601
+up to 10 ms: 0
+up to 100 ms: 0
+up to 1 s: 0
+over 1 s: 0
+== on b itself, run 1
+1000000 calls at priority 30: 26 took over 1 ms, 0 over 10 ms
+fastest 2 us, middle 34 us, 99 in 100 within 79 us
+slowest 1.91 ms
+999 in 1,000 within 0.10 ms, 9,999 in 10,000 within 0.13 ms, 99,999 in 100,000 within 1.73 ms
+up to 0.25 ms: 999970
+up to 0.5 ms: 4
+up to 1 ms: 0
+up to 2 ms: 26
+up to 5 ms: 0
+up to 10 ms: 0
+up to 100 ms: 0
+up to 1 s: 0
+over 1 s: 0
+== on b itself, run 2
+1000000 calls at priority 30: 28 took over 1 ms, 0 over 10 ms
+fastest 2 us, middle 34 us, 99 in 100 within 81 us
+slowest 1.82 ms
+999 in 1,000 within 0.10 ms, 9,999 in 10,000 within 0.12 ms, 99,999 in 100,000 within 1.75 ms
+up to 0.25 ms: 999971
+up to 0.5 ms: 1
+up to 1 ms: 0
+up to 2 ms: 28
+up to 5 ms: 0
+up to 10 ms: 0
+up to 100 ms: 0
+up to 1 s: 0
+over 1 s: 0
+== on b itself, run 3
+1000000 calls at priority 30: 29 took over 1 ms, 0 over 10 ms
+fastest 2 us, middle 34 us, 99 in 100 within 78 us
+slowest 1.83 ms
+999 in 1,000 within 0.11 ms, 9,999 in 10,000 within 0.14 ms, 99,999 in 100,000 within 1.73 ms
+up to 0.25 ms: 999932
+up to 0.5 ms: 37
+up to 1 ms: 2
+up to 2 ms: 29
+up to 5 ms: 0
+up to 10 ms: 0
+up to 100 ms: 0
+up to 1 s: 0
+over 1 s: 0
+== on b itself, run 4
+1000000 calls at priority 30: 27 took over 1 ms, 0 over 10 ms
+fastest 2 us, middle 34 us, 99 in 100 within 86 us
+slowest 1.84 ms
+999 in 1,000 within 0.12 ms, 9,999 in 10,000 within 0.15 ms, 99,999 in 100,000 within 1.70 ms
+up to 0.25 ms: 999938
+up to 0.5 ms: 33
+up to 1 ms: 2
+up to 2 ms: 27
+up to 5 ms: 0
+up to 10 ms: 0
+up to 100 ms: 0
+up to 1 s: 0
+over 1 s: 0
+== done

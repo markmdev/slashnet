@@ -1,0 +1,39 @@
+#!/bin/bash
+# On the build machine: vms-sensor up|down — the two guests as vms.sh starts them, with one more serial port on b
+# (0x2e8, interrupt 5) that a stand-in sensor writes a line a second to, and on b's SMBus a TMP105 temperature sensor
+# at address 0x48. b's QEMU monitor is the socket mon.sock in its folder: `temp <degrees>` below sets the sensor.
+# The sensor is there only when the QEMU in use has the model: QEMU=<path> picks another QEMU.
+# SET=-plain uses the guests in ~/vm/qa-plain and qb-plain, which have no security policy.
+#   vms-sensor temp 31.5
+QEMU=${QEMU:-qemu-system-x86_64}
+if [ "$1" = temp ]; then
+  printf 'qom-set /machine/peripheral/temp0 temperature %.0f\n' "$(echo "$2 * 1000" | bc)" | nc -q1 -U ~/vm/qb$SET/mon.sock >/dev/null
+  exit
+fi
+for n in a b; do
+  cd ~/vm/q$n$SET || exit 1
+  [ -f output/qemu.pid ] && kill "$(cat output/qemu.pid)" 2>/dev/null && sleep 1
+  [ -f feeder.pid ] && kill "$(cat feeder.pid)" 2>/dev/null; rm -f feeder.pid
+  [ "$1" = up ] || continue
+  rm -f output/qemu.out ser2.sock mon.sock sensor.in sensor.out
+  extra=
+  if [ $n = b ]; then mkfifo sensor.in sensor.out; extra="-chardev pipe,id=sensor,path=$PWD/sensor -device isa-serial,chardev=sensor,iobase=0x2e8,irq=5 -monitor unix:$PWD/mon.sock,server=on,wait=off"; $QEMU -device help 2>&1 | grep -q '"tmp105"' && extra="$extra -device tmp105,id=temp0,address=0x48"; fi
+  setsid $QEMU -L /usr/share/qemu -L /usr/share/seabios -L /usr/lib/ipxe/qemu -smp 2 --enable-kvm -cpu Icelake-Server -m 1G \
+    -drive file=output/disk-qemu.vmdk,if=ide,id=drv0 \
+    -netdev bridge,br=br0,id=net0,helper=/usr/lib/qemu/qemu-bridge-helper -device virtio-net-pci,netdev=net0,mac=52:54:00:77:00:0$n \
+    -pidfile output/qemu.pid -nographic -kernel output/ifs.bin $([ $n = b ] || echo -monitor none) \
+    -serial file:output/qemu.out -serial unix:$PWD/ser2.sock,server=on,wait=off $extra \
+    -object rng-random,filename=/dev/urandom,id=rng0 -device virtio-rng-pci,rng=rng0 >run.log 2>&1 </dev/null &
+  if [ $n = b ]; then
+    setsid sh -c 'cat sensor.out > sensor.heard & n=0; while :; do n=$((n+1)); echo "reading $n from the sensor"; sleep 1; done > sensor.in' >/dev/null 2>&1 </dev/null &
+    echo $! > feeder.pid
+  fi
+done
+[ "$1" = up ] || exit 0
+for i in $(seq 40); do
+  ok=0
+  for ip in 10.77.0.10 10.77.0.11; do ping -c1 -W1 $ip >/dev/null 2>&1 && ok=$((ok+1)); done
+  [ $ok = 2 ] && break
+  sleep 2
+done
+echo "guests answering ping: $ok of 2"

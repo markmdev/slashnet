@@ -1,0 +1,135 @@
+== b's own work alone, nothing from a
+8 s of work at priority 15 on 2 threads: got 15.81 of 16 processor-seconds
+8 s of work at priority 15 on 2 threads: got 15.82 of 16 processor-seconds
+8 s of work at priority 15 on 2 threads: got 15.81 of 16 processor-seconds
+CPU:X86_64 Release:8.0.0  FreeMem:849MB/1023MB BootTime:Nov 17 20:53:19 UTC 2026
+Processes: 24, Threads: 124
+Processor1: 524974 Intel 686 F6M134S0 2699MHz FPU 
+Processor2: 524974 Intel 686 F6M134S0 2699MHz FPU 
+== run 1: server at its own priority 10, no priority carried, b busy at 15
+5000 calls at priority 30: 20 took over 1 ms, 1 over 10 ms
+fastest 0.32 ms, middle 0.57 ms, 99 in 100 within 0.84 ms
+slowest 8.00 s
+copies finished meanwhile: 18
+8 s of work at priority 15 on 2 threads: got 15.72 of 16 processor-seconds
+times the link was called lost during the run: 0
+== run 2: server at its own priority 10, no priority carried, b busy at 15
+5000 calls at priority 30: 31 took over 1 ms, 1 over 10 ms
+fastest 0.29 ms, middle 0.58 ms, 99 in 100 within 0.88 ms
+slowest 8.00 s
+copies finished meanwhile: 17
+8 s of work at priority 15 on 2 threads: got 15.69 of 16 processor-seconds
+times the link was called lost during the run: 0
+== run 3: server at its own priority 10, no priority carried, b busy at 15
+5000 calls at priority 30: 19 took over 1 ms, 1 over 10 ms
+fastest 0.27 ms, middle 0.58 ms, 99 in 100 within 0.83 ms
+slowest 8.00 s
+copies finished meanwhile: 17
+8 s of work at priority 15 on 2 threads: got 15.72 of 16 processor-seconds
+times the link was called lost during the run: 0
+== run 1: server fixed at 40, no priority carried, b busy at 15
+5000 calls at priority 30: 20 took over 1 ms, 0 over 10 ms
+fastest 0.24 ms, middle 0.51 ms, 99 in 100 within 0.83 ms
+slowest 3.32 ms
+copies finished meanwhile: 21
+8 s of work at priority 15 on 2 threads: got 11.59 of 16 processor-seconds
+times the link was called lost during the run: 0
+== run 2: server fixed at 40, no priority carried, b busy at 15
+5000 calls at priority 30: 36 took over 1 ms, 0 over 10 ms
+fastest 0.27 ms, middle 0.52 ms, 99 in 100 within 0.89 ms
+slowest 2.51 ms
+copies finished meanwhile: 21
+8 s of work at priority 15 on 2 threads: got 11.72 of 16 processor-seconds
+times the link was called lost during the run: 0
+== run 3: server fixed at 40, no priority carried, b busy at 15
+5000 calls at priority 30: 20 took over 1 ms, 0 over 10 ms
+fastest 0.28 ms, middle 0.58 ms, 99 in 100 within 0.87 ms
+slowest 2.62 ms
+copies finished meanwhile: 20
+8 s of work at priority 15 on 2 threads: got 11.97 of 16 processor-seconds
+times the link was called lost during the run: 0
+== run 1: priority carried up to 40, b busy at 15
+5000 calls at priority 30: 45 took over 1 ms, 0 over 10 ms
+fastest 0.29 ms, middle 0.62 ms, 99 in 100 within 0.99 ms
+slowest 2.33 ms
+copies finished meanwhile: 9
+8 s of work at priority 15 on 2 threads: got 15.11 of 16 processor-seconds
+times the link was called lost during the run: 0
+== run 2: priority carried up to 40, b busy at 15
+5000 calls at priority 30: 52 took over 1 ms, 0 over 10 ms
+fastest 0.30 ms, middle 0.59 ms, 99 in 100 within 1.00 ms
+slowest 3.27 ms
+copies finished meanwhile: 9
+8 s of work at priority 15 on 2 threads: got 15.12 of 16 processor-seconds
+times the link was called lost during the run: 0
+== run 3: priority carried up to 40, b busy at 15
+5000 calls at priority 30: 37 took over 1 ms, 0 over 10 ms
+fastest 0.31 ms, middle 0.60 ms, 99 in 100 within 0.98 ms
+slowest 2.49 ms
+copies finished meanwhile: 9
+8 s of work at priority 15 on 2 threads: got 15.12 of 16 processor-seconds
+times the link was called lost during the run: 0
+== run 1: server at its own priority 10, no priority carried, b busy at 25
+5000 calls at priority 30: 56 took over 1 ms, 1 over 10 ms
+fastest 0.28 ms, middle 0.56 ms, 99 in 100 within 1.03 ms
+slowest 8.01 s
+copies finished meanwhile: 17
+8 s of work at priority 25 on 2 threads: got 15.84 of 16 processor-seconds
+times the link was called lost during the run: 0
+== run 2: server at its own priority 10, no priority carried, b busy at 25
+5000 calls at priority 30: 31 took over 1 ms, 1 over 10 ms
+fastest 0.30 ms, middle 0.56 ms, 99 in 100 within 0.86 ms
+slowest 8.01 s
+copies finished meanwhile: 17
+8 s of work at priority 25 on 2 threads: got 15.83 of 16 processor-seconds
+times the link was called lost during the run: 0
+== run 3: server at its own priority 10, no priority carried, b busy at 25
+5000 calls at priority 30: 19 took over 1 ms, 1 over 10 ms
+fastest 0.29 ms, middle 0.57 ms, 99 in 100 within 0.85 ms
+slowest 8.01 s
+copies finished meanwhile: 17
+8 s of work at priority 25 on 2 threads: got 15.85 of 16 processor-seconds
+times the link was called lost during the run: 0
+== run 1: server fixed at 40, no priority carried, b busy at 25
+5000 calls at priority 30: 20 took over 1 ms, 0 over 10 ms
+fastest 0.26 ms, middle 0.53 ms, 99 in 100 within 0.84 ms
+slowest 2.53 ms
+copies finished meanwhile: 21
+8 s of work at priority 25 on 2 threads: got 12.50 of 16 processor-seconds
+times the link was called lost during the run: 0
+== run 2: server fixed at 40, no priority carried, b busy at 25
+5000 calls at priority 30: 28 took over 1 ms, 0 over 10 ms
+fastest 0.25 ms, middle 0.53 ms, 99 in 100 within 0.87 ms
+slowest 2.50 ms
+copies finished meanwhile: 20
+8 s of work at priority 25 on 2 threads: got 12.41 of 16 processor-seconds
+times the link was called lost during the run: 0
+== run 3: server fixed at 40, no priority carried, b busy at 25
+5000 calls at priority 30: 32 took over 1 ms, 0 over 10 ms
+fastest 0.27 ms, middle 0.55 ms, 99 in 100 within 0.91 ms
+slowest 2.37 ms
+copies finished meanwhile: 20
+8 s of work at priority 25 on 2 threads: got 12.42 of 16 processor-seconds
+times the link was called lost during the run: 0
+== run 1: priority carried up to 40, b busy at 25
+5000 calls at priority 30: 50 took over 1 ms, 0 over 10 ms
+fastest 0.30 ms, middle 0.58 ms, 99 in 100 within 1.01 ms
+slowest 2.33 ms
+copies finished meanwhile: 9
+8 s of work at priority 25 on 2 threads: got 15.13 of 16 processor-seconds
+times the link was called lost during the run: 0
+== run 2: priority carried up to 40, b busy at 25
+5000 calls at priority 30: 29 took over 1 ms, 0 over 10 ms
+fastest 0.31 ms, middle 0.59 ms, 99 in 100 within 0.93 ms
+slowest 2.67 ms
+copies finished meanwhile: 9
+8 s of work at priority 25 on 2 threads: got 15.24 of 16 processor-seconds
+times the link was called lost during the run: 0
+== run 3: priority carried up to 40, b busy at 25
+5000 calls at priority 30: 230 took over 1 ms, 0 over 10 ms
+fastest 0.36 ms, middle 0.62 ms, 99 in 100 within 1.44 ms
+slowest 2.61 ms
+copies finished meanwhile: 9
+8 s of work at priority 25 on 2 threads: got 15.30 of 16 processor-seconds
+times the link was called lost during the run: 0
+== done

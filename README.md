@@ -1,12 +1,58 @@
 # slashnet
 
-Another QNX 8.0 machine's devices and files under `/net/<name>`, for programs that don't know the network is there.
+**QNX 8.0 discontinued Qnet. slashnet brings `/net/<machine>` back, in user space.** Open `/net/arm/dev/ser1` on one QNX 8.0 machine and arm's own driver answers, at your priority, if arm gave you a key.
 
-A working name. Started from an empty repository on 14 November 2026 for the QNX hackathon.
+Up to QNX 7.1, Qnet put every machine's devices under `/net/<machine>`, and a program opened another machine's device by its path. QNX 8.0 [removed it](https://www.qnx.com/developers/docs/relnotes8.0/com.qnx.doc.discontinuation_notice/topic/networking.html) with io-pkt, so a team moving a two-computer machine to 8.0 writes a network service for each device and changes every program that used it. slashnet is two small programs outside the kernel and the network stack: a resource manager on the machine that uses the devices, and a server on the machine that owns them. Unchanged programs, `cat`, `stty`, `isendrecv`, reach the other machine's unchanged drivers. Each machine needs a key, used as a TLS 1.3 pre-shared key, and each key opens only the paths the owner listed, as one user the owner chose. Each call carries its caller's priority, so **priority inheritance works across the network**, capped by a ceiling the owning machine sets.
+
+**[Results page](https://markmdev.github.io/slashnet/)** · **[Companion codelab: your first QNX 8.0 driver](https://github.com/markmdev/qnx-first-driver)** · **[Raw runs](runs/)**
+
+**Category: Low-level Software.** `driver/i2c-piix4.c` is a QNX 8.0 I2C driver built with QNX's I2C driver kit (`libi2c-master`) for the PIIX4 SMBus, a chip with no driver in the x86_64 SDP. `driver/devc-sensor.c` is a 16550 serial driver built with the Character I/O kit (`io-char`). slashnet makes any QNX driver, these two or QNX's own, reachable from another machine without changing the driver or the program that calls it.
+
+![Three ways to start arm's server under one load: set low, the urgent call waits 8.0 s; set high, it gets through and arm's own work loses a quarter of its time; carried, it gets through and arm's work keeps 15.1 of 16 processor-seconds](docs/img/priority.png)
+
+Observed on two emulated QNX 8.0 guests in QEMU (KVM) on one host, so these numbers show the direction, not a bound for real hardware:
+
+| | Raw output |
+|---|---|
+| **3.85 ms**, the slowest of one million priority-30 calls from brain to arm's serial driver, carried across the link while a priority-5 copy shared the link and arm's own work started and stopped 48 times (17 November). | [`runs/2026-11-17/long-run.log`](runs/2026-11-17/long-run.log) |
+| **8.0 s / 3.3 ms / 3.3 ms** worst urgent call with arm's server set low / set high / carrying the caller's priority, while arm's own work kept, at worst, **15.7 / 11.6 / 15.1** of its 16 processor-seconds. Set high, a priority-5 copy from brain runs above arm's own work. Carried, it doesn't. (17 November, arm busy at priority 15, worst of three runs each.) | [`runs/2026-11-17/three-cases.log`](runs/2026-11-17/three-cases.log) |
+| **93 of 97** selected program checks matched on the other machine's files and devices, as an ordinary user under an enforced security policy (95 as root; 89 through QNX's network file system). | [`runs/2026-11-15/every-program/`](runs/2026-11-15/every-program/) |
+
+The picture above is the worst of twelve runs per case over 15 and 17 November, with arm's work at 15 and at 25. The earlier long run of 15 November gave 3.94 ms; its raw output isn't in this repository. [runs/](runs/) says how each run was made.
+
+## How it uses QNX
+
+| QNX capability | Where |
+|---|---|
+| Resource managers | `src/fwd.c` `main()`: `resmgr_attach()` takes `/net/<name>` with `connect_funcs` and `io_funcs`; `message_attach()` with `fwd_own()` carries a program's own message types. Both drivers are resource managers through their kits. |
+| Native message passing | `src/fwd.c` `relay()` and `forward()` read each I/O message with `resmgr_msgget()`; `src/srv.c` `work()` replays it with `MsgSend()` on the real driver's file descriptor. Unblock requests (`MsgInfo()`, `_NTO_MI_UNBLOCK_REQ`) cancel a call still waiting on arm. |
+| Priority inheritance across the network | `src/fwd.c` puts `ctp->info.priority` in every frame. `src/srv.c` `carried()` caps it at the owner's ceiling (`srv -c`), `work()` sets it with `pthread_setschedprio()` before `MsgSend()`, so the driver inherits it; `reply_frame()` sends the end of each answer at the waiting priority. |
+| Security policies | `policy/forwarder.policy`, `server.policy`, `sensor.policy`, `i2c.policy`; `src/rights.c` `rights_give_up()` calls `secpol_transition_type()`, or with no policy denies and locks abilities with `procmgr_ability()`. No program needs root. |
+| Microkernel architecture | Two user-space processes; no change to the kernel or io-sock. Each driver is its own process and knows nothing of the network. |
+| Driver Development Kits | `driver/i2c-piix4.c`: `i2c_master_getfuncs()` fills the `libi2c-master` table; the chip is found with `pci_device_find()`. `driver/devc-sensor.c`: `io-char` through `ttc(TTC_INIT_PROC …)` and `TTC_INIT_ATTACH`, interrupt by `InterruptAttachEvent()`. |
+| The link | `src/link.c`: TLS 1.3 only, from QNX 8.0's OpenSSL, the key as a pre-shared key (`server_key()`, `client_key()`), no certificates. |
+
+## Requirements
+
+What the demo was built and run with. QNX's tools don't run on macOS or ARM hosts.
+
+- **Host:** Ubuntu 24.04 on x86_64, with KVM your user can use (`test -w /dev/kvm`).
+- **QNX SDP 8.0** (8.0.0, the free non-commercial licence: [Get QNX](https://www.qnx.com/getqnx)), installed with QNX Software Center. The toolchain is the SDP's `qcc -Vgcc_ntox86_64`, which `make` calls; images are made with the SDP's `mkqnximage`.
+- **The SDP's two driver kits and `isendrecv`.** Check them after `source qnxsdp-env.sh`:
+
+  ```
+  ls $QNX_TARGET/usr/include/sys/io-char.h $QNX_TARGET/x86_64/usr/lib/libio-char.a   # Character I/O and UART DDK
+  ls $QNX_TARGET/x86_64/usr/lib/libi2c-master.a                                       # I2C DDK
+  ls $QNX_TARGET/x86_64/bin/isendrecv                                                 # QNX's own I2C tool
+  ```
+
+  If one is missing, install that kit from QNX Software Center. Without `isendrecv` the demo still runs, and the two `isendrecv` lines below say "not found".
+- **QEMU 8.x** for x86_64 (`sudo apt install qemu-system-x86`; measured with 8.2.2), and **python3** for `demo/pole`.
+- **Two paths for the I2C bus.** A stock QEMU has memory-module chips on the bus, and the demo writes and reads one: that is the fast path. The TMP105 temperature sensor needs QEMU built with one more config line: [optional, below](#i2c-piix4-an-i2c-bus-the-x86_64-sdp-has-no-driver-for).
 
 ## Try it: three commands
 
-On a Linux machine that has the QNX SDP 8.0 and QEMU:
+On a host that meets the [requirements](#requirements):
 
 ```
 git clone https://github.com/markmdev/slashnet && cd slashnet
@@ -22,7 +68,7 @@ drwxr-xr-x  2 root root 10 2026-11-15 10:00 arm
 # isendrecv -n /net/arm/dev/i2c0 -a 0x50 0x10 0x2a      arm's I2C bus: write a byte to its memory-module chip
 # isendrecv -n /net/arm/dev/i2c0 -a 0x50 -l 1 0x10      and read it back
 Data recvd: 2ah
-# cat /net/arm/dev/sersensor1              arm's second serial port: a line a second from a stand-in
+# cat /net/arm/dev/sersensor1              arm's second serial port: a line a second from a stand-in (ctrl-c stops it)
 reading 2 from arm's sensor
 reading 3 from arm's sensor
 # stty < /net/arm/dev/ser1                 arm's console port, answered by arm's own driver
@@ -72,7 +118,7 @@ last command 1777 ms ago  arm's processors are BUSY with arm's own work
 =============================================================
 ```
 
-At the end it prints arm's threads as `pidin` showed them while arm was busy, and leaves the machine's state 100 times a second for each round in `demo/run/pole-carried.csv`, `pole-not-carried.csv` and `pole-set-high.csv`. [What it showed here](#tried-on-14-and-15-november-2026) is under "The pole".
+At the end it prints arm's threads as `pidin` showed them while arm was busy, and leaves the machine's state 100 times a second for each round in `demo/run/pole-carried.csv`, `pole-not-carried.csv` and `pole-set-high.csv`. [What it showed here](#tried-on-14-15-and-17-november-2026) is under "The pole". If a machine doesn't start, `demo/pole` stops and prints the end of both consoles.
 
 Cut the link (`ifconfig vtnet0 down` on brain) and `ls -l /net` says so, without a wait:
 
@@ -124,16 +170,16 @@ The highest priority a call may carry stays below the priority the network stack
 
 Two small programs and no kernel or network-stack changes:
 
-- `fwd`, the forwarder, runs on the machine that uses the devices. It is a resource manager for everything under `/net/<name>`. It relays each message a program sends (read, write, device control, a program's own message types) whole, with the caller's priority, and interprets none of them.
+- `fwd`, the forwarder, runs on the machine that uses the devices. It is a resource manager for everything under `/net/<name>`. It relays each I/O message a program sends (read, write, device control, a program's own message types) without translating it, with the caller's priority. Opens and other path messages go as requests of their own, and a write larger than 8 MB goes in pieces.
 - `srv`, the server, runs on the machine that owns the devices. It hands each message to the real driver with `MsgSend()` at the caller's priority, and it alone decides who may open what.
 
 ## What works through it
 
-Of the 199 programs in the QNX 8.0 image that mkqnximage builds, 97 work on a file or a device. Through `/net`, 95 of them work unchanged on the other machine's files and devices; the two that don't are `mount` and `umount`. Through QNX's own network file system, 89 do.
+Of the 199 programs in the QNX 8.0 image that mkqnximage builds, 97 work on a file or a device. `compat/run` gives each of them one selected command and runs it on both machines. Through `/net`, 95 of those 97 checks matched on the other machine's files and devices; the two that don't are `mount` and `umount`. Through QNX's own network file system, 89 did. A match is that one command's result, not every way the program can be used.
 
-Five of the 97 use a device and not a file: `stty` and `on` use a serial port, `fdisk`, `mount` and `umount` a disk. The other 92 use files and folders, which a network file system carries too. Of the five, three work through `/net` and none through the network file system.
+Five of the 97 use a device and not a file: `stty` reads a serial port's settings, `on` takes its input from one, and `fdisk`, `mount` and `umount` use a disk. The other 92 use files and folders, which a network file system carries too. Of the five, three work through `/net` and none through the network file system.
 
-Those counts were made as root with no security policy. As an ordinary user under an enforced policy, 93 work unchanged through `/net`, and two more are refused on both machines alike: that user may not read a disk or trace the kernel on its own machine either. [The table](#every-program-in-the-image) is below, with the one command that makes it.
+Those counts were made as root with no security policy. As an ordinary user under an enforced policy, 93 of the 97 checks matched through `/net`, and two more are refused on both machines alike: that user may not read a disk or trace the kernel on its own machine either. [The table](#every-program-in-the-image) is below, with the one command that makes it.
 
 - **Files and devices already open:** read, write, seek, device control, a program's own message types, `select()` and `poll()`, file locks, permissions, owners, times, access lists, truncating.
 - **Paths:** open and create, `stat` and `lstat`, remove, rename, make a folder or a FIFO, hard and symbolic links, reading a link. A link is followed on the machine it is on.
@@ -145,7 +191,7 @@ Those counts were made as root with no security policy. As an ordinary user unde
 
 A forwarder holds one session with its server. When the other machine stops answering for 3 seconds (`fwd -t` sets another time), or its server ends, the session is over:
 
-- Every call still waiting on the other machine comes back at once with `ESTALE`, "Potentially recoverable i/o error". A program waiting in `select()` or `poll()` wakes.
+- A call on an open file still waiting on the other machine comes back at once with `ESTALE`, "Potentially recoverable i/o error". A program waiting in `select()` or `poll()` wakes.
 - Every file opened in that session returns `ESTALE` from then on, for every call, until the program closes it and opens it again. Nothing is opened again behind a program's back: a serial port's settings, a file's position or a lock would not be what the program left.
 - A new open works as soon as the other machine answers. While it doesn't, an open fails within the same 3 seconds, with the error `connect()` gave: `ETIMEDOUT`, `EHOSTUNREACH`, or `ECONNREFUSED` when the machine is up and its server isn't. A key the server doesn't take is `EACCES`.
 - The owning machine closes the files of a forwarder that went away, so a port or a lock is not held for a machine that is gone.
@@ -174,7 +220,7 @@ key brain
   port 7333
   user robot
   allow rw /dev/ser1
-  allow ro /dev/qpp
+  allow ro /dev/sersensor1
   allow rw /data/shared
   allow ro /data/shared/readonly
 ```
@@ -238,15 +284,15 @@ Three things run at a priority no single caller chose:
 io-sock -o config=/system/etc/io-sock.conf        # the file's one line: qnx.priority="41"
 ```
 
-In an image made by mkqnximage that is one line, `#define __IOSOCK_OPTIONS__ -o config=/system/etc/io-sock.conf`, in `local/snippets/definitions.custom`; `demo/two-machines` does it for both machines. `slashnet start` checks the rule and says so when `-c` is not below io-sock's priority. The priority numbers under [Tried](#tried-on-14-and-15-november-2026) are with io-sock at 41 on both machines.
+In an image made by mkqnximage that is one line, `#define __IOSOCK_OPTIONS__ -o config=/system/etc/io-sock.conf`, in `local/snippets/definitions.custom`; `demo/two-machines` does it for both machines. `slashnet start` checks the rule and says so when `-c` is not below io-sock's priority. The priority numbers under [Tried](#tried-on-14-15-and-17-november-2026) are with io-sock at 41 on both machines.
 
 ## Two drivers, made with QNX's driver kits
 
 Neither driver knows of slashnet, and nothing in slashnet knows of them. Once a key lists a driver's device, every machine that holds the key has it under `/net/arm/dev`, and a stock program there reaches the driver as one on arm does.
 
-### `i2c-piix4`: an I2C bus QNX 8.0 has no driver for
+### `i2c-piix4`: an I2C bus the x86_64 SDP has no driver for
 
-A PC's oldest I2C bus is the SMBus of its Intel PIIX4 chip (82371AB). It is the bus QEMU's PC machine has, and the QNX SDP 8.0 comes with no driver for it: it has the kit and no I2C driver made with it. `driver/i2c-piix4.c` is one, written with QNX's I2C driver kit, `libi2c-master` in the SDP. The kit's library is the resource manager: it takes `/dev/i2c0` and answers the I2C device-control calls of `<hw/i2c.h>`. The driver is the part that touches the chip:
+A PC's oldest I2C bus is the SMBus of its Intel PIIX4 chip (82371AB). It is the bus QEMU's PC machine has, and the QNX SDP 8.0 we installed for x86_64 has no driver for it: it has the I2C kit, and no I2C driver for this chip. Board support packages for other boards carry I2C drivers for their own chips. `driver/i2c-piix4.c` is one, written with QNX's I2C driver kit, `libi2c-master` in the SDP. The kit's library is the resource manager: it takes `/dev/i2c0` and answers the I2C device-control calls of `<hw/i2c.h>`. The driver is the part that touches the chip:
 
 - It asks the PCI server where the controller is (the firmware chooses its I/O ports) and whether it is switched on.
 - It runs one SMBus transaction for each call: send a byte, write a byte or a word, receive a byte, read a byte or a word, or the address alone. An SMBus controller can't put other shapes on the wire, and the driver answers those with an error.
@@ -316,11 +362,14 @@ fwd -n name -a address -k key-file [-p port] [-t seconds]
 
 `make` also builds the two drivers, and the small test programs in `build/<arch>/tests/`.
 
-## Tried on 14 and 15 November 2026
+## Tried on 14, 15 and 17 November 2026
 
 Two QNX 8.0 machines in QEMU, brain (the user) and arm (the owner), both programs running as an ordinary user under an enforced security policy made from mkqnximage's own plus the two files in `policy/`.
 
-On 17 November, after six small fixes to the serial port's driver, every measured run that goes through that driver was made again: the priority cases, the long run, the plain delay and the pole. Their numbers below cover both days.
+On 17 November, after six small fixes to the serial port's driver, every measured run that goes through that driver was made again: the priority cases, the long run, the plain delay and the pole. Their numbers below cover both days. The raw output of 17 November, and the scripts that made it, are in [`runs/2026-11-17/`](runs/2026-11-17/); the program checks, the link cut and the filmed pole of 15 November are in [`runs/2026-11-15/`](runs/2026-11-15/).
+
+<details>
+<summary>What a key may and may not do, tried one by one</summary>
 
 | From brain, with a key for user `qnxuser` | Result |
 |---|---|
@@ -337,7 +386,6 @@ On 17 November, after six small fixes to the serial port's driver, every measure
 | Read a root-only file inside a `rw` folder | Permission denied, by arm's own file permissions. `ls -l` shows it. |
 | `stty` on a `rw` serial port; change its speed | Works; the speed changes. |
 | `stty` on a `ro` serial port; change its speed | Prints the settings; the speed doesn't change. |
-| Read a published value under `ro`; publish to it | Reads; Permission denied. |
 | Send a listed named service its own message; open one that isn't listed | Answered; Permission denied. |
 | The same paths with a key arm doesn't know | Permission denied for all. arm logs the address it turned away. |
 | A third machine: TLS with a made-up key, TLS with no key, a request with no TLS | Handshake refused; handshake refused; connection closed with nothing sent back. |
@@ -346,7 +394,9 @@ On 17 November, after six small fixes to the serial port's driver, every measure
 | 32 processes, 50 files of 30,000 bytes each; 100 processes, 20 files of 4,000 bytes each (`tests/many`) | Every byte read back as written. |
 | One `write()` of 20 MB | Arrives whole, in pieces of 8 MB. |
 
-**Priority**, on 15 and 17 November, in the same setup with the serial port's driver below running and io-sock at 41 on both machines. From brain, 5,000 small device-control calls at priority 30 on arm's sensor, one every 2 ms. Meanwhile a priority-5 program on brain copies 20 MB files to arm through the same forwarder, and for 8 of those seconds arm's two processors are busy with arm's own work (`tests/hog`). The table has the worst of the 5,000 calls, and how much processor time arm's own work got in its 8 seconds: alone, with nothing arriving from brain, it gets 15.8 of 16 processor-seconds. Each case was run three times on each of the two days.
+</details>
+
+**Priority**, on 15 and 17 November ([raw, 17 November](runs/2026-11-17/three-cases.log)), in the same setup with the serial port's driver below running and io-sock at 41 on both machines. From brain, 5,000 small device-control calls at priority 30 on arm's sensor, one every 2 ms. Meanwhile a priority-5 program on brain copies 20 MB files to arm through the same forwarder, and for 8 of those seconds arm's two processors are busy with arm's own work (`tests/hog`). The table has the worst of the 5,000 calls, and how much processor time arm's own work got in its 8 seconds: alone, with nothing arriving from brain, it gets 15.8 of 16 processor-seconds. Each case was run three times on each of the two days.
 
 | How arm's server is started | arm's own work runs at | Worst urgent call | arm's own work got, of 16 |
 |---|---|---|---|
@@ -367,7 +417,7 @@ brain# lat -P 30 -n 5000 -t /net/arm/dev/sersensor1    5,000 calls at priority 3
 
 Set low, the urgent call waits out arm's whole busy period. Set high, it gets through, and so does brain's priority-5 copy, which takes a quarter of the processor time from arm's own work. Carried, the urgent call gets through and the copy waits its turn: arm's work gives up 0.5 to 0.7 of its 15.8 processor-seconds, and about 4,000 urgent calls are answered in those 8 seconds. With arm idle the worst call was 2.6 ms, and the middle call takes 0.5 to 0.6 ms in every run of every case. No run lost the link.
 
-**The pole** (`demo/pole`), on 15 and 17 November, on the demo's own two machines, which have no security policy. Three runs on each day gave the same picture.
+**The pole** (`demo/pole`), on 15 and 17 November ([raw, 17 November: 1](runs/2026-11-17/pole-1.tail), [2](runs/2026-11-17/pole-2.tail), [3](runs/2026-11-17/pole-3.tail)), on the demo's own two machines, which have no security policy. Three runs on each day gave the same picture.
 
 | | arm carries the caller's priority | arm's server at its own priority, 10 | arm's server at its own priority, set to 40 |
 |---|---|---|---|
@@ -382,18 +432,18 @@ Two more fixed priorities sit on this path, as io-sock does on every path: the s
 
 **One long run under load**, with `-c 40`: one million of the same calls, one straight after another, for ten minutes. brain's priority-5 copy runs throughout, and arm's two processors are busy with arm's own work again and again: 8 seconds at priority 15, 4 seconds idle, 8 seconds at priority 25, 4 seconds idle, 48 busy periods in all.
 
-| Of the million calls | |
+| Of the million calls, 17 November ([raw](runs/2026-11-17/long-run.log)) | |
 |---|---|
-| Middle call | 0.56 ms |
-| 99 in 100 within | 0.75 ms |
-| 999 in 1,000 within | 0.89 ms |
-| 9,999 in 10,000 within | 2.44 ms |
-| 99,999 in 100,000 within | 2.76 ms |
-| Slowest | 3.94 ms |
+| Middle call | 0.55 ms |
+| 99 in 100 within | 0.74 ms |
+| 999 in 1,000 within | 0.91 ms |
+| 9,999 in 10,000 within | 2.42 ms |
+| 99,999 in 100,000 within | 2.88 ms |
+| Slowest | 3.85 ms |
 
-140,741 calls took up to 0.5 ms, 858,615 from 0.5 to 1 ms, 135 from 1 to 2 ms, 509 from 2 to 5 ms, and none longer. The link was never declared dead, and 250 copies of the 20 MB file arrived meanwhile, the last with the same checksum as the file.
+153,845 calls took up to 0.5 ms, 845,484 from 0.5 to 1 ms, 178 from 1 to 2 ms, 493 from 2 to 5 ms, and none longer. The link was never declared dead, and 249 copies of the 20 MB file arrived meanwhile, the last with the same checksum as the file.
 
-That run is of 15 November. The same run on 17 November: middle call 0.55 ms, 99 in 100 within 0.74 ms, slowest 3.85 ms, none over 5 ms, across 48 busy periods again, with 249 copies arriving and the link never declared dead.
+An earlier run on 15 November, before the serial driver's fixes, gave: middle call 0.56 ms, 99 in 100 within 0.75 ms, slowest 3.94 ms, none over 5 ms, 250 copies. Its raw output isn't in this repository.
 
 The first run of this kind is what found the hold-up at the end of an answer, described under [Carried priority](#carried-priority): one call of its million took 8.0 s. To be sure of the cause it was made more likely, with busy periods of 1 second, 0.3 seconds apart, and four priority-5 copiers: of 400,000 calls across 182 busy periods, 6 waited a whole busy period. With the end of each answer sent at the waiting priority, the same run across 178 busy periods had none, and its slowest call took 3.6 ms.
 
@@ -404,6 +454,9 @@ brain# lat -P 30 -n 1000000 -i 0 -d -t /net/arm/dev/sersensor1
 ```
 
 **The machines.** brain and arm are QEMU 8.2.2 guests with hardware virtualisation (KVM), two processors and 1 GB each, both on one AWS c8i.2xlarge host: an Intel Xeon 6975P-C with 8 virtual processors. The guests share that host with each other, so a worst case here is not a bound for real hardware, where it wants measuring again. Every number in this section was measured with the two joined by a bridge on the host, a tap device each, except the pole's. The demos join their two machines over UDP on the host instead, which needs no root. The same calls timed in the demo, with arm idle, took what they take on the bridge: the middle serial call 0.9 ms when one is sent every 2 ms, and the middle call that reads the temperature 1.0 ms.
+
+<details>
+<summary>Each driver, the plain delay, the link cut, a caller's time limit, the network file system, and an ARM machine</summary>
 
 **The serial port's driver**, on 15 November, in the same setup with one more serial port on arm and the stand-in writing a line a second to it. The driver, the server and the forwarder each run as an ordinary user under its own policy type, the driver's from `policy/sensor.policy`.
 
@@ -418,7 +471,7 @@ brain# lat -P 30 -n 1000000 -i 0 -d -t /net/arm/dev/sersensor1
 
 | From brain, with a key that lists `/dev/i2c0` as `rw` | Result |
 |---|---|
-| `isendrecv -n /net/arm/dev/i2c0 -a 0x48 -l 2 0`, QNX's own program | `15h 80h`, with the sensor set to 21.5 degrees: the device-control call crosses whole and arm's driver answers it. |
+| `isendrecv -n /net/arm/dev/i2c0 -a 0x48 -l 2 0`, QNX's own program | `15h 80h`, with the sensor set to 21.5 degrees: the device-control call reaches arm's driver untranslated and the driver answers it. |
 | `temperature /net/arm/dev/i2c0` while the host sets the sensor from 21.5 to 30 | `21.5 degrees`, then `30.0 degrees` at the next reading. |
 | Write a byte to the memory-module chip at 0x50 and read it back | The byte written. This one works on any QEMU. |
 | Read from an address nothing answers at | Input/output error, as on arm itself. |
@@ -427,7 +480,7 @@ brain# lat -P 30 -n 1000000 -i 0 -d -t /net/arm/dev/sersensor1
 | The priority test above with its 5,000 calls reading the temperature, arm's work at 15, three runs each | Server at 10: worst call 8.0 s, arm's work got 15.7 of 16. Server at 40, no `-c`: 1.4 to 1.7 ms and 11.2 to 11.5. With `-c 40`: 1.6 to 1.9 ms and 14.5. |
 | The same call timed with arm idle, 5,000 each | On arm itself the middle call takes 0.28 ms, nearly all of it the emulated chip's ports. From brain 0.9 to 1.0 ms, the slowest 1.5 to 1.7 ms. |
 
-**The plain delay**, on 15 and 17 November, in the same setup with arm idle and nothing else on the link: one million device-control calls on the sensor's device, one straight after another, at priority 30.
+**The plain delay**, on 15 and 17 November ([raw, 17 November](runs/2026-11-17/plain-delay.log)), in the same setup with arm idle and nothing else on the link: one million device-control calls on the sensor's device, one straight after another, at priority 30.
 
 | | Middle call | 99 in 100 within | Slowest |
 |---|---|---|---|
@@ -444,7 +497,7 @@ More than half of that is not the link. A processor with nothing to do sleeps, a
 | arm's processors kept awake by priority-1 work (`hog 40 1 2`) | 0.55 ms |
 | Both machines' processors kept awake | 0.29 ms |
 
-That is why the middle call of the long run under load, 0.56 ms, is shorter than the idle one: brain's copy keeps processors awake. How long a sleeping processor takes to wake is the emulator's and the host's here, and a real board's own on real hardware.
+That is why the middle call of the long run under load, 0.55 ms, is shorter than the idle one: brain's copy keeps processors awake. How long a sleeping processor takes to wake is the emulator's and the host's here, and a real board's own on real hardware.
 
 **The link cut**, in the same setup: the two machines are emulated, so no cable is pulled, and arm's network link is cut for 8 seconds while three programs on brain hold its files open: one reading a file every half second (`tests/hold`), `cat` waiting on arm's serial port, one waiting in `poll()`.
 
@@ -454,9 +507,9 @@ That is why the middle call of the long run under load, 0.56 ms, is shorter than
 | Until the link is back | A new open fails after 3 seconds: "Connection timed out". |
 | 8, the link back | The next new open works. The file opened before still returns the error, to the end of the run. |
 
-arm logged that brain stopped answering in the same second as brain did, and closed the three files.
+arm logged that brain stopped answering in the same second as brain did, and closed the three files. A filmed take of the same cut, with `cat` alone, is in [`runs/2026-11-15/link-cut/`](runs/2026-11-15/link-cut/): `cat` ends about 2.5 s after the cut, and reading 84, which arm's server had already read from the driver, is lost.
 
-**A caller's own time limit**, on 15 November, in the same setup (`tests/timeout`). With arm's link cut, four reads of arm's serial port with a 10 ms limit each came back after 10.8 to 11.1 ms, with `EINTR`. Then with the link up and every packet to arm held back 5 to 55 ms, so that a read with a 40 ms limit often runs out while its answer is on the way:
+**A caller's own time limit**, on 15 and 17 November, in the same setup (`tests/timeout`). With arm's link cut, four reads of arm's serial port with a 10 ms limit each came back after 10.8 to 11.1 ms, with `EINTR` ([raw, 17 November](runs/2026-11-17/timeout.log)). The table below is of 15 November; [its repeat on 17 November](runs/2026-11-17/late.log) gave 1,291 and 473 reads into the limit, with nothing lost, doubled or out of order. Then with the link up and every packet to arm held back 5 to 55 ms, so that a read with a 40 ms limit often runs out while its answer is on the way:
 
 | With a 40 ms limit on each read | Result |
 |---|---|
@@ -470,6 +523,8 @@ arm logged that brain stopped answering in the same second as brain did, and clo
 - **Every program**, `compat/run` on brain against arm: 92 of the 97 work unchanged. Besides `mount` and `umount`, the three that differ are `stty`, `on` and `fdisk`, and they are right to: they print arm's own port speed (38400, where brain's port has 57600) and arm's own disk layout, the same bytes the two commands print on arm itself. Five of six runs gave this. In the other one, the first after a run that was cut short, `mkdir -p` and `realpath` also failed, with "Resource busy" for folders on arm, until arm's server was started again. It didn't happen again, with a run cut short on purpose either, and its cause isn't found.
 - **Priority.** 2,000 device-control calls at priority 30 on arm's serial port, a priority-5 copy loop through the same forwarder, and arm's two processors busy with arm's own work at priority 15 for 8 seconds. With `-c 40` the slowest call took 5.06 ms. Without it the slowest took 8.00 s. One run each.
 - **The other way round**, the ARM machine as the user of an Intel machine's devices: `isendrecv` and `temperature` on the ARM machine read the Intel machine's thermometer through `/net` (`15h 80h` and 21.5 degrees, then 30.0 degrees after it was warmed), `stty` and `cat` read its sensor port, and 300 device-control calls on each device were all answered.
+
+</details>
 
 ## Every program in the image
 
@@ -489,6 +544,10 @@ The second line tries the same programs through something else that puts the oth
 | Through `/net`, as root with a key for arm's root, no security policy (14 November, and again on 15 November) | 95 | none | 2: `mount`, `umount` |
 | Through `/net`, as the ordinary user `qnxuser`, security policy enforced (15 November) | 93 | 2: `fdisk`, `tracelogger` | 2: `mount`, `umount` |
 | Through the network file system, as root, no security policy (15 November) | 89 | none | 8: `stty`, `on`, `fdisk`, `mount`, `umount`, `getfacl`, `setfacl`, `getconf` |
+
+Raw output of the three runs, as recorded on brain's console: [as root](runs/2026-11-15/every-program/net-root.txt), [as `qnxuser` under the policy](runs/2026-11-15/every-program/net-user.txt), [through the network file system](runs/2026-11-15/every-program/nfs-root.txt).
+
+What a match means, and what it doesn't: each program gets the one command `compat/programs` lists for it, so a match says that command behaved the same on both machines, not that every use of the program does. A check also matches when both runs fail the same way for a reason other than permission. `mount` and `umount` are marked as not working in `compat/programs` (`cant`) and not run through `/net`.
 
 - **As an ordinary user under the policy.** `qnxuser` logged in over ssh, under a login type of its own in brain's policy. Its rules are the ones QNX's policy generator wrote after watching one run: it may start programs and reach the system log, the disk's and the serial port's drivers, the random-number and pipe services, the network stack and the forwarder. The key's calls ran on arm as `qnxuser` too. `fdisk` gets "Permission denied" from both machines, because the disk is root's, and `tracelogger` gets "Operation not permitted" from both, because this policy lets nobody trace the kernel. The image with the policy has four more programs, all the policy's own, and they are not tried.
 - **Through the network file system.** arm exported `/dev` and a folder, and brain mounted both under `/mnt/nfs`. The five programs that use a device fail: `stty` says "Not a terminal device", and `fdisk` can't ask the disk what it is. `getfacl` and `setfacl` fail because the network file system carries no access lists. `getconf` is told the network file system's own limit on a name's length, 255, where the disk's is 510. In one of three runs the run could not remove its own folder afterwards: `rm -rf` of folders that `mkdir -p` had made a moment before said "Directory not empty".
@@ -709,7 +768,7 @@ The table below is the first row's run:
 - `i2c-piix4` does the SMBus transactions listed above and no block transfers, so a device that wants a longer message than a command and two bytes can't be used through it. It asks the chip whether a transaction is over; it takes no interrupt. It was tried on QEMU's PIIX4 only, never on a real one.
 - `mount` doesn't work on a disk under `/net`: a file system is mounted by the driver of the disk it is on. Mount it on the machine that has the disk, and use it through `/net`.
 - A mapped file can't be written through the mapping, and two machines don't share memory through one. Calls that carry an address in the caller's memory, and passing a file descriptor, can't cross a network either.
-- Fields cross the wire as they sit in memory, so both machines must order their bytes the same way and lay a message out alike. QNX 8.0's two processor types do, and an Intel brain with a 64-bit ARM arm is [tried above](#tried-on-14-and-15-november-2026). A machine that orders its bytes the other way would not work.
+- Fields cross the wire as they sit in memory, so both machines must order their bytes the same way and lay a message out alike. QNX 8.0's two processor types do, and an Intel brain with a 64-bit ARM arm is [tried above](#tried-on-14-15-and-17-november-2026). A machine that orders its bytes the other way would not work.
 - A program that looks a service up by name alone, with no path, doesn't find one on the other machine.
 - `stat` of a folder above a key's listed paths shows that folder's real owner, permissions and times.
 - A call that asks a driver to send the caller an event later (`ionotify()` is carried; a driver's own notify commands are not) doesn't work: the event can't cross.
