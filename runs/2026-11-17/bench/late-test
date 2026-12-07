@@ -1,0 +1,12 @@
+#!/bin/bash
+G() { timeout 300 ~/guest "$@" </dev/null; }
+G b "/data/slashnet stop; printf 'serve /etc/slashnet/keys 40\nuser user1\n' > /data/var/etc/slashnet.conf; /data/slashnet start; i=0; rm -f /data/shared/lines.txt; while [ \$i -lt 3000 ]; do echo \"line \$i of the file on arm\"; i=\$((i+1)); done > /data/shared/lines.txt; chmod 644 /data/shared/lines.txt; cksum < /data/shared/lines.txt"
+G a "/data/slashnet stop; /data/slashnet start; ls /net/b/dev/sersensor1 >/dev/null"
+G a "cd /data; ./timeout /net/b/dev/sersensor1 300 80 0 data >/dev/null 2>&1"
+sudo tc qdisc add dev tap1 root netem delay 30ms 25ms
+echo "== a file: every read of 256 bytes with a 40 ms limit"
+G a "cd /data; ./timeout /net/b/data/shared/lines.txt 40 1500 0 data > lines.got; n=\$(wc -c < lines.got); echo \"bytes read: \$n\"; head -c \$n /net/b/data/shared/lines.txt | cmp - lines.got && echo 'the same as the start of the file'"
+echo "== the sensor: 500 reads with a 40 ms limit, after 8 readings were left to wait"
+G a "cd /data; ./timeout /net/b/dev/sersensor1 40 500 8 data > heard.txt; grep -c reading heard.txt; awk '/^reading/{if (p && \$2 != p+1) print \"NOT IN ORDER after\", p; p=\$2}' heard.txt; grep -v -c '^reading [0-9]* from the sensor\$' heard.txt | sed 's/^/lines that are not a whole reading: /'; head -1 heard.txt; tail -1 heard.txt"
+sudo tc qdisc del dev tap1 root
+G a "slog2info | grep fwd | tail -2 | cut -c60-200"

@@ -1,0 +1,12 @@
+{"version": 2, "width": 100, "height": 28, "timestamp": 1794767753, "title": "brain", "env": {"TERM": "xterm-256color", "SHELL": "/bin/sh"}}
+[0.002, "o", "\r\r\nbrain# "]
+[4.459, "o", "on -p 5 sh -c 'while :; do cp /data/big /net/arm/data/shared/copy; done' &\r\r\n[1] 1159170\r\nbrain# "]
+[6.407, "o", "on -p 30 balance /net/arm/dev/sersensor1\r\r\n"]
+[7.434, "o", "lean  -0.1 degrees, 102 commands, longest wait 10.7 ms\r\n"]
+[8.444, "o", "lean  +0.0 degrees, 101 commands, longest wait 10.6 ms\r\n"]
+[9.444, "o", "lean  +1.9 degrees, 100 commands, longest wait 10.7 ms\r\n"]
+[10.454, "o", "lean  -0.1 degrees, 101 commands, longest wait 10.4 ms\r\n"]
+[11.464, "o", "lean  -0.2 degrees, 101 commands, longest wait 10.5 ms\r\n"]
+[20.411, "o", "lean  -2.0 degrees,  95 commands, longest wait 8005.5 ms\r\n"]
+[22.863, "o", "\r\nbrain# "]
+[23.313, "o", "kill %1\r\r\nbrain# Terminated \r\n"]

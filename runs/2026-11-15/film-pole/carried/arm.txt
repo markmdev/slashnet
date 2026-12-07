@@ -1,0 +1,15 @@
+
+arm# head -1 /etc/slashnet.conf
+serve /etc/slashnet/keys 40
+arm# hog 8 15 2 &
+[1] 1142799
+arm# pidin -F '%N %p %J' | grep -E 'srv|hog' | sort | uniq -c | sort -k3 -n -r
+      3 srv                 40r REPLY         
+      1 srv                 30r REPLY         
+      1 hog                 15r RUNNING       
+      1 hog                 15r READY         
+      1 hog                 15r JOIN          
+      2 srv                 10r REPLY         
+      1 srv                 10r RECEIVE       
+      1 srv                  5r READY         
+arm# 8 s of work at priority 15 on 2 threads: got 14.46 of 16 processor-seconds

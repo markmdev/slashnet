@@ -1,0 +1,13 @@
+cable out
+cable in
+read came back after 11.1 ms: Interrupted function call
+read came back after 10.8 ms: Interrupted function call
+read came back after 10.9 ms: Interrupted function call
+read came back after 11.0 ms: Interrupted function call
+close took 0.0 ms
+      events*     0  /net/b: 10.77.0.11 answers
+      events      0  /net/b: lost 10.77.0.11: it stopped answering. Files open there (1) return ESTALE until they are opened again
+8
+i2c0
+ser1
+sersensor1

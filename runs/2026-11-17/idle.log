@@ -1,0 +1,21 @@
+== run 1: priority carried up to 40, b idle
+5000 calls at priority 30: 18 took over 1 ms, 0 over 10 ms
+fastest 0.30 ms, middle 0.61 ms, 99 in 100 within 0.88 ms
+slowest 2.38 ms
+copies finished meanwhile: 18
+      3  10r       5  40r       1 prio 
+times the link was called lost during the run: 0
+== run 2: priority carried up to 40, b idle
+5000 calls at priority 30: 92 took over 1 ms, 0 over 10 ms
+fastest 0.29 ms, middle 0.61 ms, 99 in 100 within 1.11 ms
+slowest 2.59 ms
+copies finished meanwhile: 18
+      3  10r       5  40r       1 prio 
+times the link was called lost during the run: 0
+== run 3: priority carried up to 40, b idle
+5000 calls at priority 30: 27 took over 1 ms, 0 over 10 ms
+fastest 0.29 ms, middle 0.57 ms, 99 in 100 within 0.89 ms
+slowest 2.57 ms
+copies finished meanwhile: 18
+      3  10r       5  40r       1 prio 
+times the link was called lost during the run: 0

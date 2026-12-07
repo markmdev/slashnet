@@ -1,0 +1,1 @@
+machine.csv counts its seconds from 2.95 s on the casts' clock, when the machine was started.

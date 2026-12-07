@@ -1,0 +1,30 @@
+      1 srv                 10r RECEIVE       
+
+      1 devc-sensor        254i INTR          
+     17 io-sock             41r SEM           
+     13 io-sock             41r RECEIVE       
+      7 io-sock             41r CONDVAR       
+      3 io-sock             41r INTR          
+      2 io-sock             41r SIGWAITINFO   
+      1 io-sock             41r READY         
+      7 srv                 40r REPLY         
+      1 srv                 40r RECEIVE       
+      1 devc-sensor         40r RECEIVE       
+      2 hog                 15r READY         
+      1 hog                 15r JOIN          
+
+Brain's controller, its three seconds with the longest wait in round 1 and then in round 3 (demo/run/brain/console.log):
+lean  -0.4 degrees, 101 commands, longest wait 10.8 ms
+lean  -0.5 degrees, 100 commands, longest wait 11.0 ms
+lean  -0.1 degrees, 101 commands, longest wait 11.1 ms
+
+lean  -0.2 degrees, 100 commands, longest wait 12.1 ms
+lean  -0.3 degrees, 101 commands, longest wait 12.1 ms
+lean  +0.3 degrees, 101 commands, longest wait 12.4 ms
+
+arm's own work, in rounds 1, 2 and 3:
+8 s of work at priority 15 on 2 threads: got 14.46 of 16 processor-seconds
+8 s of work at priority 15 on 2 threads: got 15.58 of 16 processor-seconds
+8 s of work at priority 15 on 2 threads: got 9.17 of 16 processor-seconds
+
+The machine's state over time: demo/run/pole-carried.csv, pole-not-carried.csv and pole-set-high.csv

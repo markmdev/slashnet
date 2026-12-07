@@ -122,7 +122,7 @@ small { font-size: inherit; }
 .scale.long .tally { margin-bottom: 8px; }
 .scale.long .tally span { max-width: 44ch; }
 .scale.long .run { grid-template-columns: 13.5em minmax(0, 1fr); }
-.scale.long .bar i { width: calc((100% - 6.5em) * var(--ms) / 3.94); height: 16px; border: 0; background: var(--wire); }
+.scale.long .bar i { width: calc((100% - 6.5em) * var(--ms) / 3.85); height: 16px; border: 0; background: var(--wire); }
 .scale.long .bar strong { font-size: 19px; font-stretch: 80%; font-weight: 700; }
 .scale.long .run:last-of-type .bar strong { color: var(--wire); }
 
@@ -288,6 +288,11 @@ footer { display: flex; flex-wrap: wrap; gap: 6px 28px; padding: 22px var(--gutt
 }
 
 @media (max-width: 860px) {
+  .hero { display: flex; flex-direction: column; }
+  .hero .console { order: 1; margin-top: 18px; }
+  .hero .intro { order: 2; }
+  .hero .figures { order: 3; }
+  .hero .measured { order: 4; }
   .top nav { margin-left: 0; flex-basis: 100%; }
   .part { grid-template-columns: 1fr; }
   .console .row { grid-template-columns: 1fr; }

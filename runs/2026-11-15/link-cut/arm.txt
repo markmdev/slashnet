@@ -1,0 +1,7 @@
+
+arm# slog2info -W -b srv
+Nov 15 18:36:40.519                     srv.491546                           0  -----ONLINE-----
+Nov 15 18:38:02.157                     srv.491546               events*     0  brain: 10.0.0.1 stopped answering. Closed the files it had open here (1)
+Nov 15 18:38:15.888                     srv.491546               events      0  brain: 10.0.0.1 connected
+
+arm# 

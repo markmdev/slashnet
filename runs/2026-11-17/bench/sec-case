@@ -1,0 +1,15 @@
+#!/bin/bash
+G() { timeout ${LIMIT:-180} ~/guest "$@" </dev/null; }
+carry=$1 own=$2 busy=$3; shift 3
+lat=${*:--n 5000}
+call=${CALL:--t /net/b/dev/sersensor1}
+[ "$carry" = - ] && carry=
+G b "/data/slashnet stop; printf 'serve /etc/slashnet/keys $carry\nuser user1\n' > /data/var/etc/slashnet.conf; $( [ "$own" = - ] || echo "on -p $own" ) /data/slashnet start 2>&1 | head -3; rm -f /data/hog.log"
+G a "/data/slashnet stop; /data/slashnet start; ls /net/b/dev/sersensor1 >/dev/null || echo 'no sensor through /net'"
+before=$(G a "slog2info | grep fwd | grep -c 'lost'")
+[ "$busy" = none ] || G b "cd /data; nohup sh -c 'sleep 3; ./hog 8 $busy 2 > hog.log' >/dev/null 2>&1 </dev/null &"
+G a "cd /data; touch run; nohup on -p 5 sh -c 'while [ -e /data/run ]; do cp /data/big /net/b/data/shared/big.copy; echo copied; done' >copy.log 2>&1 </dev/null &
+sleep 1; ./lat -P 30 $lat $call; rm run; sleep 3; echo \"copies finished meanwhile: \$(grep -c copied copy.log)\"; grep -v copied copy.log | head -3"
+sleep 2
+G b "cat /data/hog.log 2>/dev/null; pidin -p srv -F '%p' | sort | uniq -c | tr '\n' ' '; echo"
+echo "times the link was called lost during the run: $(( $(G a "slog2info | grep fwd | grep -c 'lost'") - before ))"

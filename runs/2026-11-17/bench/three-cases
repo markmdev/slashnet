@@ -1,0 +1,12 @@
+#!/bin/bash
+cd ~
+exec > ~/three-cases.log 2>&1
+echo "== b's own work alone, nothing from a"
+for i in 1 2 3; do ./guest b "/data/slashnet stop; cd /data; ./hog 8 15 2" </dev/null; done
+./guest b "pidin info | sed -n 1,4p" </dev/null
+for busy in 15 25; do
+  for i in 1 2 3; do echo "== run $i: server at its own priority 10, no priority carried, b busy at $busy"; ./sec-case - - $busy | grep -v "^ *[0-9]* *[0-9]*r"; done
+  for i in 1 2 3; do echo "== run $i: server fixed at 40, no priority carried, b busy at $busy"; ./sec-case - 40 $busy | grep -v "^ *[0-9]* *[0-9]*r"; done
+  for i in 1 2 3; do echo "== run $i: priority carried up to 40, b busy at $busy"; ./sec-case 40 - $busy | grep -v "^ *[0-9]* *[0-9]*r"; done
+done
+echo "== done"

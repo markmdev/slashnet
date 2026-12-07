@@ -6,8 +6,8 @@
 <title>slashnet: what was measured</title>
 <meta name="description" content="A stock program on one QNX 8.0 machine drives a device on another through /net. What was measured: carried priority, every program in the image, keys, a cut link.">
 <meta property="og:title" content="slashnet: another QNX 8.0 machine's devices as files">
-<meta property="og:description" content="Only the path changes. 93 of 97 stock programs work unchanged across as an ordinary user, and the slowest of a million urgent calls took 3.94 ms while the other machine was busy.">
-<meta property="og:image" content="img/share.png">
+<meta property="og:description" content="QNX 8.0 dropped Qnet. slashnet brings /net/&lt;machine&gt; back in user space, with per-key access and the caller's priority carried. On two emulated QNX 8.0 machines, the slowest of a million urgent calls took 3.85 ms while the other machine was busy.">
+<meta property="og:image" content="https://markmdev.github.io/slashnet/img/share.png">
 <meta name="twitter:card" content="summary_large_image">
 <link rel="stylesheet" href="page.css">
 </head>
@@ -26,6 +26,7 @@
     <a href="#keys">Keys</a>
     <a href="#link">Link cut</a>
     <a href="#run">Run it</a>
+    <a href="https://github.com/markmdev/slashnet/tree/main/runs">Raw runs</a>
   </nav>
 </header>
 
@@ -47,11 +48,11 @@ par=none bits=8 stopb=1 baud=57600 rows=0,0</pre>
   </div>
 
   <div class="figures">
-    <div><b>3.94<small>ms</small></b><p>The slowest of one million urgent calls, each carrying its caller's priority, while arm's own work started and stopped 48 times.</p></div>
-    <div><b>93<small>of 97</small></b><p>Programs in the QNX 8.0 image that work on a file or a device, and work unchanged on the other machine's, as an ordinary user under a security policy. As root, 95.</p></div>
-    <div><b>3<small>s</small></b><p>About 3 seconds from a cut link to a clean error in every waiting program. Nothing hangs, and nothing is reopened behind a program's back.</p></div>
+    <div><b>3.85<small>ms</small></b><p>The slowest of one million urgent calls, each carrying its caller's priority, while arm's own work started and stopped 48 times. <a href="https://github.com/markmdev/slashnet/blob/main/runs/2026-11-17/long-run.log">Raw run, 17 November</a>.</p></div>
+    <div><b>93<small>of 97</small></b><p>Selected program checks in the QNX 8.0 image that matched on the other machine's files and devices, as an ordinary user under an enforced security policy. As root, 95. <a href="https://github.com/markmdev/slashnet/blob/main/runs/2026-11-15/every-program/net-user.txt">Raw run</a>.</p></div>
+    <div><b>3<small>s</small></b><p>About 3 seconds from a cut link to an error in a waiting read. Once the link returns, a new open works. Nothing is reopened behind a program's back. <a href="https://github.com/markmdev/slashnet/blob/main/runs/2026-11-15/link-cut/brain.txt">Recording</a>.</p></div>
   </div>
-  <p class="measured">Measured from 14 to 17 November 2026 on two emulated QNX 8.0 machines (QEMU) on one cloud computer. The times show the direction, not a bound.</p>
+  <p class="measured">Observed from 14 to 17 November 2026 on two emulated QNX 8.0 machines (QEMU with KVM) on one cloud computer. The times show the direction, not a bound for real hardware.</p>
 </section>
 
 <section class="part" id="qnet">
@@ -60,14 +61,14 @@ par=none bits=8 stopb=1 baud=57600 rows=0,0</pre>
     <p>Up to QNX 7.1, Qnet carried QNX's messages over the network and put every machine's path names under <code>/net</code>. A program opened another machine's device by its path, with the code it used for its own. QNX describes Qnet as made for tightly coupled, trusted machines, and it doesn't authenticate a remote request. QNX 8.0 doesn't include it.</p>
     <p>slashnet is that one part again, the <code>/net</code> path, built so that the machine that owns the devices trusts nobody.</p>
     <ul class="kda">
-      <li><b>Keeps</b>The <code>/net/&lt;name&gt;</code> path. Messages cross whole, so device commands work. Each call keeps its caller's priority.</li>
+      <li><b>Keeps</b>The <code>/net/&lt;name&gt;</code> path. Supported device-control messages reach the remote driver without translation, so device commands work. Each call keeps its caller's priority.</li>
       <li><b>Drops</b>Starting a program on the other machine. Finding a service by its name alone.</li>
       <li><b>Adds</b>A key for each machine and TLS 1.3. For each key, the paths it may open and the one user its calls run as. Nothing is loaded into the network stack.</li>
     </ul>
     <table class="three" id="fig-qnet">
       <thead><tr><th></th><th>Qnet<small>up to QNX 7.1</small></th><th>The network file system<small>in QNX 8.0</small></th><th>/net slashnet<small>on QNX 8.0</small></th></tr></thead>
       <tbody>
-        <tr><th>Device-control calls</th><td data-of="Qnet"><span><b>Yes.</b> Every message crosses whole.</span></td><td data-of="Network file system"><span><b class="no">No.</b> <q>Inappropriate I/O control operation</q></span></td><td data-of="slashnet"><span><b>Yes.</b> Every message crosses whole.</span></td></tr>
+        <tr><th>Device-control calls</th><td data-of="Qnet"><span><b>Yes.</b> QNX messages cross the network.</span></td><td data-of="Network file system"><span><b class="no">No.</b> <q>Inappropriate I/O control operation</q></span></td><td data-of="slashnet"><span><b>Yes.</b> Supported device-control messages reach the driver without translation.</span></td></tr>
         <tr><th>The caller's priority</th><td data-of="Qnet"><span><b>Yes.</b> The server on the other machine runs at it.</span></td><td data-of="Network file system"><span><b class="no">No.</b> A request carries none.</span></td><td data-of="slashnet"><span><b>Yes,</b> up to a limit the owning machine sets.</span></td></tr>
         <tr><th>Authentication</th><td data-of="Qnet"><span><b class="no">None,</b> beyond the user ID the calling machine sends.</span></td><td data-of="Network file system"><span><b class="no">None,</b> beyond the caller's address and the user ID it sends.</span></td><td data-of="slashnet"><span><b>A secret key</b> for each machine. Without one the handshake fails.</span></td></tr>
         <tr><th>Encryption</th><td data-of="Qnet"><span><b class="no">No.</b></span></td><td data-of="Network file system"><span><b class="no">No.</b></span></td><td data-of="slashnet"><span><b>TLS 1.3,</b> from QNX 8.0's own OpenSSL.</span></td></tr>
@@ -88,7 +89,7 @@ par=none bits=8 stopb=1 baud=57600 rows=0,0</pre>
   <h2><span>02</span>How a call travels from brain to arm and back</h2>
   <div>
     <p>Two small programs, and no change to the kernel or the network stack. <code>fwd</code> runs on the machine that uses the devices, and <code>srv</code> on the machine that owns them.</p>
-    <p class="quiet">The driver drawn here is <code>i2c-piix4</code>, written for this entry with QNX's I2C driver kit, for a bus QNX 8.0 has no driver for. It knows nothing of the network, and slashnet knows nothing of it. QNX's own serial driver, <code>devc-ser8250</code>, is reached the same way.</p>
+    <p class="quiet">The driver drawn here is <code>i2c-piix4</code>, written for this entry with QNX's I2C driver kit, for the PIIX4 SMBus, which the x86_64 SDP has no driver for. It knows nothing of the network, and slashnet knows nothing of it. QNX's own serial driver, <code>devc-ser8250</code>, is reached the same way.</p>
 
     <figure class="call" id="fig-call">
       <div class="machine">
@@ -98,7 +99,7 @@ par=none bits=8 stopb=1 baud=57600 rows=0,0</pre>
         <div class="node ours"><b>fwd</b>The resource manager for everything under <code>/net/arm</code>.</div>
       </div>
       <div class="wire">
-        <span>the message, whole, with its caller's priority</span>
+        <span>the message, untranslated, with its caller's priority</span>
         <div class="link"><em>2</em><i></i><s></s></div>
         <small>TLS 1.3, pre-shared key</small>
       </div>
@@ -112,7 +113,7 @@ par=none bits=8 stopb=1 baud=57600 rows=0,0</pre>
 
     <ol class="steps">
       <li><b>The program opens <code>/net/arm/dev/i2c0</code></b> and sends what it always sends, here a device-control call. It doesn't know the network is there.</li>
-      <li><b><code>fwd</code> relays each message whole</b>, with the priority its caller sent it at. It interprets none of them, so a driver's own commands pass too.</li>
+      <li><b><code>fwd</code> relays each I/O message without translating it</b>, with the priority its caller sent it at, so a driver's own device-control commands pass too. Large writes go in pieces.</li>
       <li><b><code>srv</code> checks the path against the key's list</b>, then hands the message to the real driver with <code>MsgSend()</code>, at the caller's priority and as the key's user.</li>
       <li><b>The driver's reply goes back the same way</b> to the program that is waiting. The dashed lines are the reply.</li>
     </ol>
@@ -132,7 +133,7 @@ par=none bits=8 stopb=1 baud=57600 rows=0,0</pre>
     </div>
 
     <ul class="pair">
-      <li><b><code>i2c-piix4</code></b><strong>An I2C bus QNX 8.0 has no driver for.</strong> A PC's oldest I2C bus is the SMBus of Intel's PIIX4 chip. QNX 8.0 comes with the I2C driver kit and no driver made with it. This one is: the kit's library answers programs at <code>/dev/i2c0</code>, and the driver runs each transaction on the chip.</li>
+      <li><b><code>i2c-piix4</code></b><strong>An I2C bus the x86_64 SDP has no driver for.</strong> A PC's oldest I2C bus is the SMBus of Intel's PIIX4 chip. The QNX SDP 8.0 we installed for x86_64 has the I2C driver kit and no driver for this chip; board support packages for other boards carry I2C drivers for their own. This one is made with the kit: the kit's library answers programs at <code>/dev/i2c0</code>, and the driver runs each transaction on the chip.</li>
       <li><b><code>devc-sensor</code></b><strong>A second serial port.</strong> A 16550 serial driver written with QNX's Character I/O and UART driver kit. QNX's own <code>devc-ser8250</code> drives the same chip, so this one shows the kit used, not a chip QNX lacks. Its device is <code>/dev/sersensor1</code>.</li>
     </ul>
     <p class="quiet">Nothing here measures anything. The temperature sensor is the emulator's model of a TMP105, and its temperature is a number given to the emulator. That model needs a QEMU built with one more line of configuration. On a stock QEMU the demo writes and reads a memory chip on the same bus. The serial port's "sensor" is a stand-in that writes a numbered line a second. <code>temperature</code> is a small test program in this repository, and <code>isendrecv</code> below is QNX's own.</p>
@@ -140,7 +141,7 @@ par=none bits=8 stopb=1 baud=57600 rows=0,0</pre>
     <table class="devices tried">
       <thead><tr><th>From brain, on arm's I2C bus</th><th>Result</th></tr></thead>
       <tbody>
-        <tr><td><code>isendrecv</code>, QNX's own program, asks the sensor for two bytes</td><td><code>15h 80h</code>, which is 21.5 degrees. The device-control call crosses whole, and arm's driver answers it.</td></tr>
+        <tr><td><code>isendrecv</code>, QNX's own program, asks the sensor for two bytes</td><td><code>15h 80h</code>, which is 21.5 degrees. The device-control call reaches arm's driver untranslated, and the driver answers it.</td></tr>
         <tr><td>Write a byte to a memory chip on the bus and read it back</td><td>The byte written. This works on any QEMU.</td></tr>
         <tr><td>Read from an address nothing answers at</td><td><q>Input/output error</q>, as on arm itself.</td></tr>
         <tr><td>The same with a key that lists the bus as read-only</td><td><q>Permission denied</q> at the open. On an I2C bus, the call that reads a sensor is the call that could write to a chip.</td></tr>
@@ -196,19 +197,19 @@ par=none bits=8 stopb=1 baud=57600 rows=0,0</pre>
         <p><b>Both hold.</b> The urgent call gets through, and the copy waits its turn.</p>
       </li>
     </ol>
-    <p class="quiet">Each box lists what runs first on arm, from the top. The urgent calls are 5,000 small device-control calls on the serial port's driver, <code>/net/arm/dev/sersensor1</code>, one every 2 ms. Arm's own work is counted in processor-seconds, of the 16 its two processors have in 8 seconds. Alone, with nothing arriving from brain, it gets 15.8. Each case ran six times with arm's work at priority 15 and six times with it at 25, and each number here is the worst of its twelve runs.</p>
+    <p class="quiet">Each box lists what runs first on arm, from the top. The urgent calls are 5,000 small device-control calls on the serial port's driver, <code>/net/arm/dev/sersensor1</code>, one every 2 ms. Arm's own work is counted in processor-seconds, of the 16 its two processors have in 8 seconds. Alone, with nothing arriving from brain, it gets 15.8. Each case ran six times with arm's work at priority 15 and six times with it at 25, and each number here is the worst of its twelve runs. The six runs of 17 November are in <a href="https://github.com/markmdev/slashnet/blob/main/runs/2026-11-17/three-cases.log">three-cases.log</a>.</p>
 
     <div class="scale long" id="fig-scale">
-      <div class="tally"><b>3.94 ms</b><span>The slowest of one million urgent calls, with the priority carried. Ten minutes, brain's priority-5 copy running throughout, and arm's own work starting and stopping 48 times.</span></div>
-      <div class="run" style="--ms: 0.56"><span>The middle call</span><div class="bar"><i></i><strong>0.56 ms</strong></div></div>
-      <div class="run" style="--ms: 0.75"><span>99 in 100 within</span><div class="bar"><i></i><strong>0.75 ms</strong></div></div>
-      <div class="run" style="--ms: 0.89"><span>999 in 1,000 within</span><div class="bar"><i></i><strong>0.89 ms</strong></div></div>
-      <div class="run" style="--ms: 2.44"><span>9,999 in 10,000 within</span><div class="bar"><i></i><strong>2.44 ms</strong></div></div>
-      <div class="run" style="--ms: 2.76"><span>99,999 in 100,000 within</span><div class="bar"><i></i><strong>2.76 ms</strong></div></div>
-      <div class="run" style="--ms: 3.94"><span>The slowest</span><div class="bar"><i></i><strong>3.94 ms</strong></div></div>
-      <p>All bars are drawn to one scale. 140,741 calls took up to 0.5 ms, 858,615 from 0.5 to 1 ms, 135 from 1 to 2 ms, 509 from 2 to 5 ms, and none longer.</p>
+      <div class="tally"><b>3.85 ms</b><span>The slowest of one million urgent calls, with the priority carried. Ten minutes, brain's priority-5 copy running throughout, and arm's own work starting and stopping 48 times. <a href="https://github.com/markmdev/slashnet/blob/main/runs/2026-11-17/long-run.log">Raw run, 17 November</a>.</span></div>
+      <div class="run" style="--ms: 0.55"><span>The middle call</span><div class="bar"><i></i><strong>0.55 ms</strong></div></div>
+      <div class="run" style="--ms: 0.74"><span>99 in 100 within</span><div class="bar"><i></i><strong>0.74 ms</strong></div></div>
+      <div class="run" style="--ms: 0.91"><span>999 in 1,000 within</span><div class="bar"><i></i><strong>0.91 ms</strong></div></div>
+      <div class="run" style="--ms: 2.42"><span>9,999 in 10,000 within</span><div class="bar"><i></i><strong>2.42 ms</strong></div></div>
+      <div class="run" style="--ms: 2.88"><span>99,999 in 100,000 within</span><div class="bar"><i></i><strong>2.88 ms</strong></div></div>
+      <div class="run" style="--ms: 3.85"><span>The slowest</span><div class="bar"><i></i><strong>3.85 ms</strong></div></div>
+      <p>All bars are drawn to one scale. 153,845 calls took up to 0.5 ms, 845,484 from 0.5 to 1 ms, 178 from 1 to 2 ms, 493 from 2 to 5 ms, and none longer.</p>
     </div>
-    <p class="quiet">The long run: the same calls, one straight after another, with <code>srv -c 40</code>. Arm's work repeats 8 seconds at priority 15, 4 seconds idle, 8 seconds at priority 25, 4 seconds idle. The link was never declared dead, and 250 copies of the 20 MB file arrived meanwhile, the last with the same checksum as the file.</p>
+    <p class="quiet">The long run: the same calls, one straight after another, with <code>srv -c 40</code>. Arm's work repeats 8 seconds at priority 15, 4 seconds idle, 8 seconds at priority 25, 4 seconds idle. The link was never declared dead, and 249 copies of the 20 MB file arrived meanwhile, the last with the same checksum as the file. This is the run of 17 November. An earlier run on 15 November, before six small fixes to the serial driver, gave a slowest call of 3.94 ms; its raw output isn't in this repository.</p>
 
     <h3>A pole that stands or falls by the priority its calls get</h3>
     <p>Arm's second serial port is wired to a simulated machine: a cart on a track with a pole standing on it, which falls unless the cart keeps moving under it. 100 times a second the machine writes where the cart and the pole are down the serial line, and reads how hard to push the cart. Brain runs the controller, an ordinary program at priority 30 that reads a line and writes a line on <code>/net/arm/dev/sersensor1</code>, with nothing in it about a network. Beside it brain copies files at priority 5, and six seconds in, arm's two processors get 8 seconds of arm's own work at priority 15.</p>
@@ -312,15 +313,15 @@ par=none bits=8 stopb=1 baud=57600 rows=0,0</pre>
       </tbody>
     </table>
     <p class="quiet">Device-control calls on the serial port's driver at priority 30, on 15 and 17 November 2026, with each program under its own security policy type. No call of any run took 10 ms. On each of the two days the run on arm was made four times, and the run from brain once.</p>
-    <p class="quiet">More than half of that 0.7 ms is not the link. A processor with nothing to do sleeps, and with both machines idle each call first wakes one on each. The same calls took 0.75 ms in the middle with both machines idle, 0.55 ms with arm's processors kept awake, and 0.29 ms with both machines' processors kept awake. That is why the long run's middle call under load, 0.56 ms, is shorter than the idle one: brain's copy keeps processors awake.</p>
+    <p class="quiet">More than half of that 0.7 ms is not the link. A processor with nothing to do sleeps, and with both machines idle each call first wakes one on each. The same calls took 0.75 ms in the middle with both machines idle, 0.55 ms with arm's processors kept awake, and 0.29 ms with both machines' processors kept awake. That is why the long run's middle call under load, 0.55 ms, is shorter than the idle one: brain's copy keeps processors awake.</p>
   </div>
 </section>
 
 <section class="part" id="programs">
   <h2><span>06</span>Every program in the image, tried</h2>
   <div>
-    <p>One command tries each program a QNX 8.0 machine ships: once on a folder of files on its own machine, once on a copy on the other machine, under <code>/net</code>. A program works when both runs print the same and end with the same status.</p>
-    <div class="tally"><b>93 of 97</b><span>programs that work on a file or a device work unchanged on the other machine's, as an ordinary user under an enforced security policy.</span></div>
+    <p>One command tries each program a QNX 8.0 machine ships: once on a folder of files on its own machine, once on a copy on the other machine, under <code>/net</code>. A check matches when both runs print the same and end with the same status. Each program gets one selected command, so a match is that command's result, not every way the program can be used.</p>
+    <div class="tally"><b>93 of 97</b><span>selected program checks matched on the other machine's files and devices, as an ordinary user under an enforced security policy. <a href="https://github.com/markmdev/slashnet/blob/main/runs/2026-11-15/every-program/net-user.txt">Raw run</a>.</span></div>
     <div class="runs" id="fig-runs">
       <div class="run">
         <span><b>Through <code>/net</code>, as an ordinary user</b>security policy enforced</span>
@@ -340,7 +341,7 @@ par=none bits=8 stopb=1 baud=57600 rows=0,0</pre>
         <strong>89</strong>
         <small>8 don't: <code>stty</code>, <code>on</code>, <code>fdisk</code>, <code>mount</code>, <code>umount</code>, <code>getfacl</code>, <code>setfacl</code>, <code>getconf</code></small>
       </div>
-      <p>Five of the 97 use a device and not a file: <code>stty</code> and <code>on</code> a serial port, <code>fdisk</code>, <code>mount</code> and <code>umount</code> a disk. Through <code>/net</code> three of the five work. Through the network file system none do.</p>
+      <p>Five of the 97 use a device and not a file: <code>stty</code> reads a serial port's settings, <code>on</code> takes its input from one, <code>fdisk</code>, <code>mount</code> and <code>umount</code> a disk. Through <code>/net</code> three of the five work. Through the network file system none do.</p>
     </div>
     <p class="quiet">A program is "refused on both" when its own machine and the other one give the same refusal. The ordinary user may not read a disk or trace the kernel on its own machine either. Through the network file system, <code>getfacl</code> and <code>setfacl</code> fail because it carries no access lists, and <code>getconf</code> is told a different limit on a name's length.</p>
 
@@ -583,7 +584,7 @@ key brain
   port 7333
   user robot
   allow rw /dev/ser1
-  allow ro /dev/qpp
+  allow ro /dev/sersensor1
   allow rw /data/shared
   allow ro /data/shared/readonly</pre>
       <ul class="outcomes">
@@ -604,7 +605,7 @@ key brain
     <p>The two machines are emulated, so no cable is pulled: the network link between them is cut for 8 seconds. On brain, one program reads a file on arm every half second, <code>cat</code> waits on arm's serial port, and one waits in <code>poll()</code>.</p>
     <ol class="timeline" id="fig-link">
       <li><b>0 s</b><strong>The link is cut</strong>Calls already sent wait for arm's answer.</li>
-      <li><b>3 s</b><strong>Arm is lost, and every program is told</strong><code>cat</code> ends with <q>Potentially recoverable i/o error</q>. <code>poll()</code> returns. The read of the open file fails with the same error. Until the link is back, a new open fails after 3 seconds with <q>Connection timed out</q>.</li>
+      <li><b>3 s</b><strong>Arm is lost, and the three waiting programs are told</strong><code>cat</code> ends with <q>Potentially recoverable i/o error</q>. <code>poll()</code> returns. The read of the open file fails with the same error. Until the link is back, a new open fails after 3 seconds with <q>Connection timed out</q>.</li>
       <li><b>8 s</b><strong>The link is back</strong>The next new open works. A file opened before still returns the error until the program opens it again.</li>
     </ol>
     <p class="quiet">Nothing is opened again behind a program's back: a port's settings, a file's position or a lock would not be what the program left. Arm logged the loss in the same second as brain did, and closed the three files so no port or lock stays held for a machine that is gone. Each machine writes one plain line to the system log.</p>
@@ -625,10 +626,9 @@ key brain
         <tr><td><code>stty</code> on arm's serial port</td><td><q>Not a terminal device</q></td><td>Prints the port's settings</td></tr>
         <tr><td>A device-control call</td><td><q>Inappropriate I/O control operation</q></td><td>Answered by arm's driver</td></tr>
         <tr><td>A service registered by name</td><td>Can't be opened</td><td>Answered, by its path</td></tr>
-        <tr><td>Wait for a published value to change</td><td>Never woken</td><td>Wakes at each new value</td></tr>
       </tbody>
     </table>
-    <p class="quiet">Tried on 14 and 15 November 2026 on the same two emulated machines. Publish and subscribe is QNX's open-source "QNX POSIX Publish Subscribe" service running on arm, with no code written for it here.</p>
+    <p class="quiet">Tried on 14 and 15 November 2026 on the same two emulated machines.</p>
   </div>
 </section>
 
@@ -652,18 +652,18 @@ key brain
 <section class="part" id="run">
   <h2><span>11</span>Run it: three commands</h2>
   <div>
-    <p>On a Linux machine that has the QNX SDP 8.0 and QEMU. The third command builds the two programs and two QNX 8.0 disks, starts both machines with one virtual link between them, and leaves you at brain's prompt.</p>
+    <p>On an Ubuntu 24.04 x86_64 machine with KVM, the QNX SDP 8.0 with its Character I/O and I2C driver kits, QEMU 8.x and python3. QNX's tools don't run on macOS or ARM hosts. The <a href="https://github.com/markmdev/slashnet#requirements">README</a> lists each requirement and how to check it. The third command builds the two programs and two QNX 8.0 disks, starts both machines with one virtual link between them, and leaves you at brain's prompt.</p>
 <pre class="cmd">git clone https://github.com/markmdev/slashnet &amp;&amp; cd slashnet
 source ~/qnx800/qnxsdp-env.sh          <span class="c"># wherever your SDP is</span>
 demo/two-machines</pre>
-    <p class="quiet">Every number on this page comes from this repository's own tests: <code>tests/lat</code> and <code>tests/hog</code> for the priority times, <code>tests/hold</code> for the cut link, <code>compat/run</code> for the programs. The <a href="https://github.com/markmdev/slashnet#readme">README</a> has the commands and the full record.</p>
+    <p class="quiet">Every number on this page comes from this repository's own tests: <code>tests/lat</code> and <code>tests/hog</code> for the priority times, <code>tests/hold</code> for the cut link, <code>compat/run</code> for the programs. The <a href="https://github.com/markmdev/slashnet#readme">README</a> has the commands and the full record, and <a href="https://github.com/markmdev/slashnet/tree/main/runs">runs/</a> has the raw output of the runs behind the headline numbers.</p>
+    <p class="quiet">A companion codelab teaches the driver half: <a href="https://github.com/markmdev/qnx-first-driver">Your first QNX 8.0 driver: no board, no root</a>.</p>
   </div>
 </section>
 
 </main>
 
 <footer>
-  <span>slashnet is a working name.</span>
   <span>Built from an empty repository, started 14 November 2026, for the QNX hackathon.</span>
   <span>Apache 2.0.</span>
 </footer>

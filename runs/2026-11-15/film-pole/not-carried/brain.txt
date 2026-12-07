@@ -1,0 +1,13 @@
+
+brain# on -p 5 sh -c 'while :; do cp /data/big /net/arm/data/shared/copy; done' &
+[1] 1159170
+brain# on -p 30 balance /net/arm/dev/sersensor1
+lean  -0.1 degrees, 102 commands, longest wait 10.7 ms
+lean  +0.0 degrees, 101 commands, longest wait 10.6 ms
+lean  +1.9 degrees, 100 commands, longest wait 10.7 ms
+lean  -0.1 degrees, 101 commands, longest wait 10.4 ms
+lean  -0.2 degrees, 101 commands, longest wait 10.5 ms
+lean  -2.0 degrees,  95 commands, longest wait 8005.5 ms
+
+brain# kill %1
+brain# Terminated 

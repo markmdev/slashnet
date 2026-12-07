@@ -1,31 +1,9 @@
 #!/bin/bash
-# A pole that stands or falls by the priority brain's calls get on arm.
-#
-#   demo/pole
-#
-# arm's second serial port is wired to a simulated machine, demo/pole-machine: a cart with a pole standing on it,
-# drawn in this terminal. Nothing in it is hardware; the serial line and everything from there on is real. brain
-# runs the controller, an ordinary program at priority 30 that reads and writes /net/arm/dev/sersensor1, and a
-# priority-5 copy of files to arm beside it. Six seconds in, arm's two processors get 8 seconds of arm's own work at
-# priority 15. This happens three times:
-#
-#   1. arm's server carries each caller's priority (srv -c 40): the pole stands.
-#   2. arm's server runs every call at its own priority, 10: the controller's calls wait behind arm's work, and
-#      the pole falls.
-#   3. arm's server runs every call at its own priority, and that is set to 40: the pole stands, and brain's copy
-#      runs above arm's work too.
-#
-# Needs what demo/two-machines needs, and python3 for the simulated machine. What it leaves in demo/run/: the
-# machine's state 100 times a second for each round (pole-carried.csv, pole-not-carried.csv, pole-set-high.csv), and
-# both machines' consoles (brain/console.log, arm/console.log), with arm's threads as pidin showed them while it
-# was busy.
 command -v python3 >/dev/null || { echo "python3 isn't installed: the simulated machine needs it." >&2; exit 1; }
 sensor_rights=rw
 sensor_options=-b115200
 . "$(dirname "$0")/machines"
 
-# Both machines run in the background. Each one's console is a pair of pipes: what is written to console.in is typed
-# at its root prompt, and what it prints is kept in console.log.
 for m in arm brain; do
     rm -f "$run/$m/console.in" "$run/$m/console.out" "$run/$m/console.log"
     mkfifo "$run/$m/console.in" "$run/$m/console.out"
@@ -40,33 +18,51 @@ arm=$!
 sleep 2
 machine brain udp=127.0.0.1:7707,localaddr=127.0.0.1:7708 -monitor none -serial "pipe:$run/brain/console" </dev/null >/dev/null 2>&1 &
 brain=$!
-trap 'kill $arm $brain $readers 2>/dev/null' EXIT
+trap 'kill ${later:+$(pgrep -P "$later")} $later $arm $brain $readers 2>/dev/null' EXIT
+# WHY: opening a FIFO only to write blocks until it has a reader, forever once QEMU is gone; read-write never blocks.
+exec 3<>"$run/arm/console.in" 4<>"$run/brain/console.in"
 
-on() { echo "$2" > "$run/$1/console.in"; }                  # on <machine> '<command>': types it at the machine's prompt
-seen() { grep -q "$2" "$run/$1/console.log" 2>/dev/null; }  # seen <machine> <text>: has its console printed it?
+on() { case $1 in arm) echo "$2" >&3 ;; brain) echo "$2" >&4 ;; esac; }
+seen() { grep -q "$2" "$run/$1/console.log" 2>/dev/null; }
+wait_for() {
+    local limit=$1 what=$2 waited=0
+    shift 2
+    until "$@"; do
+        if ! kill -0 $arm 2>/dev/null || ! kill -0 $brain 2>/dev/null || [ $waited -ge $limit ]; then
+            echo "Stopped: $what didn't happen (waited ${waited} s)." >&2
+            for m in arm brain; do
+                echo "== the last lines of $m's console, demo/run/$m/console.log:" >&2
+                tail -n 25 "$run/$m/console.log" 2>/dev/null | tr -d '\r' >&2
+            done
+            exit 1
+        fi
+        sleep 1
+        waited=$((waited + 1))
+    done
+}
+both_started() { seen arm "Startup complete" && seen brain "Startup complete"; }
+work_reported() { [ "$(grep -c 'processor-seconds' "$run/arm/console.log")" -ge $rounds ]; }
 
 echo "Starting arm and brain..."
-until seen arm "Startup complete" && seen brain "Startup complete"; do sleep 1; done
+wait_for 300 "both machines starting" both_started
 sleep 2
 on arm ""; on brain ""
-# The quotes in the middle of the last word keep the typed command itself from being taken for its answer.
+# WHY: the console echoes what is typed, so the quotes keep the echoed command from matching its own answer.
 on brain "dd if=/dev/urandom of=/data/big bs=1024k count=20 2>/dev/null; until ls /net/arm/dev/sersensor1 >/dev/null 2>&1; do sleep 1; done; echo arm is the''re"
-until seen brain "arm is there"; do sleep 1; done
+wait_for 120 "brain reaching /net/arm/dev/sersensor1" seen brain "arm is there"
 
 threads="pidin -F '%N %p %J' | grep -E 'srv|hog|devc-sensor|io-sock' | sort | uniq -c | sort -k3 -n -r"
-round() {  # round <name for the files> <the priority arm's server carries up to, or ""> [the server's own priority]
+round() {
     on arm "slashnet stop; printf 'serve /etc/slashnet/keys $2\nuser qnxuser\n' > /data/var/etc/slashnet.conf; ${3:+on -p $3 }slashnet start"
     sleep 3
     on brain "touch /data/copying; on -p 5 sh -c 'while [ -e /data/copying ]; do cp /data/big /net/arm/data/shared/big.copy; done' &"
     on brain "on -p 30 balance /net/arm/dev/sersensor1 &"
-    # Six seconds in, arm's own work starts. Three seconds later arm's threads are listed, by a shell that was started
-    # with the work at priority 20, above the work and below the controller: one started later would wait for the
-    # work to end.
+    # WHY: pidin runs from a shell started at priority 20 beside the work, since one started later waits for it to end.
     (sleep 6; on arm "on -p 20 sh -c \"hog 8 15 2 & sleep 3; echo; echo == threads; $threads; echo == end\" &") &
+    later=$!
     python3 "$repo/demo/pole-machine" "$run/arm/sensor.in" "$run/arm/sensor.out" --seconds 22 --busy 6:8 --draw --log "$run/pole-$1.csv" || true
     rounds=$((rounds + 1))
-    # arm's work says how much processor time it got when its 8 seconds are over.
-    until [ "$(grep -c 'processor-seconds' "$run/arm/console.log")" -ge $rounds ]; do sleep 1; done
+    wait_for 60 "arm's work reporting its processor time" work_reported
     on brain "rm /data/copying; slay -f balance"
     sleep 2
 }
